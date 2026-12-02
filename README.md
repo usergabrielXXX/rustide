@@ -53,7 +53,7 @@ O projeto é um workspace com um único crate: `crates/rustide-ui`.
 | Versionamento | ✅ git local, branch `main`, sem remote |
 | Binário debug | ✅ atualizado em 02/12/2026 |
 | Tamanho de `target/` | 4,0 GB (cache de build, regenerável) |
-| Código-fonte | 1568 linhas em 5 módulos Rust (`app`, `editor`, `fs`, `process`, `main`) |
+| Código-fonte | 1667 linhas em 5 módulos Rust (`app`, `editor`, `fs`, `process`, `main`) |
 | Documentação | este README + `PROGRESSO.md` |
 
 > O binário `target/debug/rustide-ui` foi recompilado em 02/12/2026 04:16 e reflete o fonte atual.
@@ -187,9 +187,9 @@ rustide/
 ### 6.4 Robustez e tratamento de erros
 
 - Só abre arquivos UTF-8; binários ou encodings diferentes geram erro.
-- Erros de leitura de diretório/arquivo agora são exibidos no painel; ainda falta tratamento específico para arquivos não UTF-8/binários e mudança externa.
+- Erros de leitura de diretório/arquivo agora são exibidos no painel; ainda falta tratamento específico para arquivos não UTF-8/binários.
 - Ao abrir outra pasta, o estado anterior é limpo (saída, editor, seleção, comando, dirty); se houver comando em execução, ele é interrompido.
-- Não verifica se o arquivo foi alterado externamente antes de salvar.
+- Detecta alteração externa antes de salvar e oferece sobrescrever/recarregar/cancelar.
 - `unwrap_or_else` no diretório atual evita panic, mas o fallback pode confundir o usuário.
 
 ### 6.5 Engenharia e processo
@@ -246,6 +246,7 @@ rustide/
 - [ ] Busca/substituição.
 - [x] “Salvar como”, “Novo arquivo”, renomear/excluir.
 - [x] Atalhos de teclado (abrir, salvar, executar, fechar aba).
+- [x] Detectar alteração externa do arquivo antes de salvar.
 - [ ] Persistir última pasta/comandos.
 
 ### Prioridade 3 — IDE de verdade

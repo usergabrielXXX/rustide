@@ -1,10 +1,12 @@
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 #[derive(Clone, Debug)]
 pub struct OpenDocument {
     pub path: PathBuf,
     pub text: String,
     pub dirty: bool,
+    pub disk_modified: Option<SystemTime>,
 }
 
 #[derive(Default)]
@@ -44,7 +46,12 @@ impl EditorState {
         self.active = None;
     }
 
-    pub fn open_or_activate(&mut self, path: PathBuf, text: String) -> usize {
+    pub fn open_or_activate(
+        &mut self,
+        path: PathBuf,
+        text: String,
+        disk_modified: Option<SystemTime>,
+    ) -> usize {
         if let Some(idx) = self.documents.iter().position(|d| d.path == path) {
             self.active = Some(idx);
             return idx;
@@ -53,6 +60,7 @@ impl EditorState {
             path,
             text,
             dirty: false,
+            disk_modified,
         });
         let idx = self.documents.len() - 1;
         self.active = Some(idx);
@@ -88,7 +96,7 @@ mod tests {
         let mut editor = EditorState::default();
         assert_eq!(editor.title(), "Sem arquivo aberto");
 
-        editor.open_or_activate(PathBuf::from("/tmp/a.txt"), "hello".into());
+        editor.open_or_activate(PathBuf::from("/tmp/a.txt"), "hello".into(), None);
         if let Some(doc) = editor.active.and_then(|i| editor.documents.get_mut(i)) {
             doc.dirty = true;
         }
@@ -102,9 +110,9 @@ mod tests {
     #[test]
     fn open_or_activate_reuses_existing_tab() {
         let mut editor = EditorState::default();
-        let a = editor.open_or_activate(PathBuf::from("/tmp/a.txt"), "a".into());
-        let _b = editor.open_or_activate(PathBuf::from("/tmp/b.txt"), "b".into());
-        let a2 = editor.open_or_activate(PathBuf::from("/tmp/a.txt"), "ignored".into());
+        let a = editor.open_or_activate(PathBuf::from("/tmp/a.txt"), "a".into(), None);
+        let _b = editor.open_or_activate(PathBuf::from("/tmp/b.txt"), "b".into(), None);
+        let a2 = editor.open_or_activate(PathBuf::from("/tmp/a.txt"), "ignored".into(), None);
         assert_eq!(a, 0);
         assert_eq!(a2, 0);
         assert_eq!(editor.documents.len(), 2);
@@ -115,9 +123,9 @@ mod tests {
     #[test]
     fn close_updates_active_index() {
         let mut editor = EditorState::default();
-        editor.open_or_activate(PathBuf::from("/tmp/a.txt"), "a".into());
-        editor.open_or_activate(PathBuf::from("/tmp/b.txt"), "b".into());
-        editor.open_or_activate(PathBuf::from("/tmp/c.txt"), "c".into());
+        editor.open_or_activate(PathBuf::from("/tmp/a.txt"), "a".into(), None);
+        editor.open_or_activate(PathBuf::from("/tmp/b.txt"), "b".into(), None);
+        editor.open_or_activate(PathBuf::from("/tmp/c.txt"), "c".into(), None);
         editor.active = Some(2);
         editor.close(2);
         assert_eq!(editor.active, Some(1));

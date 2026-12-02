@@ -30,6 +30,7 @@ enum FileDialogState {
     NewFile { name: String },
     Rename { idx: usize, name: String },
     DeleteConfirm { idx: usize },
+    ExternalChange { idx: usize },
 }
 
 #[derive(Default)]
@@ -141,7 +142,8 @@ impl RustIdeApp {
         }
         match fs::read_to_string(&path) {
             Ok(content) => {
-                self.editor.open_or_activate(path, content);
+                let disk_modified = fs::metadata(&path).and_then(|m| m.modified()).ok();
+                self.editor.open_or_activate(path, content, disk_modified);
             }
             Err(err) => {
                 self.push_output(
@@ -164,16 +166,43 @@ impl RustIdeApp {
     }
 
     fn save_document(&mut self, idx: usize) -> bool {
+        self.save_document_inner(idx, false)
+    }
+
+    fn save_document_force(&mut self, idx: usize) -> bool {
+        self.save_document_inner(idx, true)
+    }
+
+    fn save_document_inner(&mut self, idx: usize, force: bool) -> bool {
         let Some(doc) = self.editor.documents.get(idx) else {
             return false;
         };
         let path = doc.path.clone();
         let text = doc.text.clone();
+        let known_modified = doc.disk_modified;
+
+        if !force
+            && let Some(known) = known_modified
+            && let Ok(current) = fs::metadata(&path).and_then(|m| m.modified())
+            && current != known
+        {
+            self.file_dialog = Some(FileDialogState::ExternalChange { idx });
+            self.push_output(
+                OutputKind::Error,
+                &format!(
+                    "Arquivo alterado no disco: {}. Salve novamente para sobrescrever ou recarregue.\n",
+                    path.display()
+                ),
+            );
+            return false;
+        }
 
         match fs::write(&path, &text) {
             Ok(()) => {
+                let disk_modified = fs::metadata(&path).and_then(|m| m.modified()).ok();
                 if let Some(doc) = self.editor.documents.get_mut(idx) {
                     doc.dirty = false;
+                    doc.disk_modified = disk_modified;
                 }
                 self.push_output(OutputKind::Info, &format!("Salvo: {}\n", path.display()));
                 true
@@ -488,6 +517,33 @@ impl RustIdeApp {
                     });
                     (action, None)
                 }
+                FileDialogState::ExternalChange { idx } => {
+                    let path = self
+                        .editor
+                        .documents
+                        .get(*idx)
+                        .map(|d| d.path.display().to_string())
+                        .unwrap_or_default();
+                    ui.heading("Arquivo alterado no disco");
+                    ui.add_space(8.0);
+                    ui.label(format!(
+                        "O arquivo \"{path}\" foi modificado fora da IDE. O que deseja fazer?"
+                    ));
+                    ui.add_space(12.0);
+                    let mut action = None;
+                    ui.horizontal(|ui| {
+                        if ui.button("Sobrescrever").clicked() {
+                            action = Some(("overwrite", String::new()));
+                        }
+                        if ui.button("Recarregar").clicked() {
+                            action = Some(("reload", String::new()));
+                        }
+                        if ui.button("Cancelar").clicked() {
+                            action = Some(("cancel", String::new()));
+                        }
+                    });
+                    (action, None)
+                }
             }
         });
 
@@ -511,6 +567,13 @@ impl RustIdeApp {
                 }
                 ("delete", FileDialogState::DeleteConfirm { idx }) => {
                     self.delete_file(idx);
+                }
+                ("overwrite", FileDialogState::ExternalChange { idx }) => {
+                    self.file_dialog = None;
+                    self.save_document_force(idx);
+                }
+                ("reload", FileDialogState::ExternalChange { idx }) => {
+                    self.reload_document_from_disk(idx);
                 }
                 _ => {}
             }
@@ -613,6 +676,34 @@ impl RustIdeApp {
                 self.push_output(OutputKind::Info, &format!("Excluído: {}\n", path.display()));
             }
             Err(err) => self.push_output(OutputKind::Error, &format!("Erro ao excluir: {err}\n")),
+        }
+    }
+
+    fn reload_document_from_disk(&mut self, idx: usize) {
+        let Some(doc) = self.editor.documents.get(idx) else {
+            return;
+        };
+        let path = doc.path.clone();
+        match fs::read_to_string(&path) {
+            Ok(content) => {
+                let disk_modified = fs::metadata(&path).and_then(|m| m.modified()).ok();
+                if let Some(doc) = self.editor.documents.get_mut(idx) {
+                    doc.text = content;
+                    doc.dirty = false;
+                    doc.disk_modified = disk_modified;
+                }
+                self.file_dialog = None;
+                self.push_output(
+                    OutputKind::Info,
+                    &format!("Recarregado: {}\n", path.display()),
+                );
+            }
+            Err(err) => {
+                self.push_output(
+                    OutputKind::Error,
+                    &format!("Erro ao recarregar arquivo: {err}\n"),
+                );
+            }
         }
     }
 

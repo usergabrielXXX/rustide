@@ -1,9 +1,9 @@
 # Progresso — RustIDE
 
 > Arquivo de acompanhamento do desenvolvimento. Atualizado ao final de cada etapa concluída.
-> **Última atualização:** 2026-12-02 10:32
-> **Fase atual:** P2 em andamento — M18–M19 concluídos
-> **Próxima ação:** M20 — detectar alteração externa do arquivo antes de salvar.
+> **Última atualização:** 2026-12-02 10:45
+> **Fase atual:** P2 em andamento — M18–M20 concluídos
+> **Próxima ação:** M21 — busca e substituição no arquivo aberto.
 
 ---
 
@@ -38,7 +38,7 @@
 
 - [x] **M18** — Atalhos de teclado (abrir, salvar, executar, fechar aba)
 - [x] **M19** — Salvar como, novo arquivo, renomear e excluir
-- [ ] **M20** — Detectar alteração externa do arquivo antes de salvar
+- [x] **M20** — Detectar alteração externa do arquivo antes de salvar
 - [ ] **M21** — Busca e substituição no arquivo aberto
 - [ ] **M22** — Busca no projeto
 - [ ] **M23** — Destaque de sintaxe
@@ -207,6 +207,13 @@
 - Salvar como usa diálogo nativo e atualiza o caminho da aba ativa.
 - Novo arquivo/Renomear usam modal com entrada de nome; Excluir pede confirmação.
 - Árvore de arquivos atualizada após operações de filesystem.
+- Verificação: `cargo fmt --check` OK, `cargo clippy --workspace --all-targets -- -D warnings` OK, `cargo test --workspace` com 9 testes passando.
+
+### 2026-12-02 10:45 — M20 concluído
+
+- `OpenDocument` guarda `disk_modified` (mtime) ao abrir e ao salvar.
+- Antes de salvar, se o arquivo mudou no disco, a IDE exibe modal com `Sobrescrever`, `Recarregar` e `Cancelar`.
+- Recarregar atualiza conteúdo/mtime e limpa dirty; sobrescrever salva forçado.
 - Verificação: `cargo fmt --check` OK, `cargo clippy --workspace --all-targets -- -D warnings` OK, `cargo test --workspace` com 9 testes passando.
 
 ---
