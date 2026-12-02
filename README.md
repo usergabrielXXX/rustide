@@ -49,14 +49,14 @@ O projeto é um workspace com um único crate: `crates/rustide-ui`.
 | Compilação (`cargo check`) | ✅ OK |
 | Clippy | ✅ sem avisos |
 | Testes | ⚠️ 0 testes |
-| Formatação (`cargo fmt --check`) | ⚠️ pendente (há diffs) |
-| Versionamento | ❌ não é repositório git |
-| Binário debug | ⚠️ existe, mas está desatualizado em relação ao fonte |
+| Formatação (`cargo fmt --check`) | ✅ OK (sem diferenças) |
+| Versionamento | ✅ git local, branch `main`, sem remote |
+| Binário debug | ✅ atualizado em 02/12/2026 |
 | Tamanho de `target/` | 3,1 GB (cache de build, regenerável) |
 | Código-fonte | 214 linhas em `main.rs` |
-| Documentação | este README |
+| Documentação | este README + `PROGRESSO.md` |
 
-> O binário `target/debug/rustide-ui` foi gerado em 30/11/2026, mas o fonte foi alterado em 02/12/2026. Rode `cargo run`/`cargo build` para atualizar.
+> O binário `target/debug/rustide-ui` foi recompilado em 02/12/2026 04:16 e reflete o fonte atual.
 
 ---
 
@@ -139,6 +139,7 @@ rustide/
 9. **Execução flexível:** como usa o shell, aceita Cargo, CMake, Make, scripts etc. sem integração específica.
 10. **Base boa para evoluir:** a estrutura atual permite adicionar árvore recursiva, abas, LSP e DAP sem reescrever tudo.
 11. **Sem GitHub/remote:** projeto pessoal, sem dependência de serviços externos.
+12. **Versionamento local e formatação:** repositório git na branch `main`, sem remote, e código formatado com rustfmt.
 
 ---
 
@@ -190,13 +191,12 @@ rustide/
 ### 6.5 Engenharia e processo
 
 - **Sem testes** (0 testes unitários ou de integração).
-- `cargo fmt --check` pendente: o código não está formatado no padrão do rustfmt.
-- **Sem git local**, portanto sem histórico, diff ou backup versionado.
-- Sem CI, lint configurado ou checklist de release.
-- README anterior estava desatualizado (falava em separar `core`/`ui`, mas só existe `rustide-ui`).
+- Sem CI nem hook de pre-commit; `fmt`, Clippy e testes ainda são executados manualmente.
+- Histórico git ainda curto: primeiro commit em 02/12/2026; sem remote por decisão.
+- README e planilha de melhorias precisam ser mantidos sincronizados com o código.
 - Todo o código em um único `main.rs`, sem separação em módulos (`app`, `editor`, `process`, `fs`).
 - `target/` ocupa 3,1 GB; é regenerável, mas pesa em backups.
-- O binário debug tem ~400 MB e está desatualizado.
+- O binário debug tem ~400 MB (esperado no perfil debug).
 
 ### 6.6 Segurança
 
@@ -211,7 +211,7 @@ rustide/
 2. **Perda de alterações não salvas** pode causar frustração real no uso diário.
 3. **egui como editor de código** pode se tornar um limite conforme o projeto crescer; se isso acontecer, avaliar um widget de editor dedicado ou outra stack.
 4. **Código concentrado em um arquivo** tende a dificultar a manutenção depois de adicionar abas, LSP e debug.
-5. **Ausência de versionamento** significa que qualquer erro local pode apagar progresso sem recuperação.
+5. **Histórico git ainda inicial:** o valor do versionamento depende de commits regulares.
 
 ---
 
@@ -219,10 +219,10 @@ rustide/
 
 ### Prioridade 0 — higiene do projeto
 
-- [ ] `git init` **local** (sem remote/GitHub) e primeiro commit.
-- [ ] Rodar `cargo fmt --all`.
-- [ ] Rodar `cargo build` para atualizar o binário.
-- [ ] Revisar o `.gitignore` (já ignora `/target`).
+- [x] `git init` **local** (sem remote/GitHub) e primeiro commit.
+- [x] Rodar `cargo fmt --all`.
+- [x] Rodar `cargo build` para atualizar o binário.
+- [x] Revisar o `.gitignore` (já ignora `/target`).
 
 ### Prioridade 1 — usabilidade básica
 
@@ -287,11 +287,13 @@ O binário de desenvolvimento fica em `target/debug/rustide-ui`.
 |---|---|
 | 30/11/2026 | Estrutura inicial do workspace, MVP e primeiro build do binário. |
 | 02/12/2026 | Revisão do estado do projeto; decisão de manter Rust + egui; criação deste README detalhado. |
+| 02/12/2026 | P0 concluído: rustfmt, git local (commit `0179aab`), binário recompilado e `.gitignore` revisado. |
 
 ---
 
 ## 11. Decisões registradas
 
 - **Manter Rust + egui** em vez de migrar para C++20 + Qt. A migração foi considerada, mas o projeto é pessoal e o MVP atual já cobre o essencial; o custo de reescrita não se justifica neste momento.
-- **Não publicar no GitHub.** Se houver versionamento, será um repositório git estritamente local.
+- **Não publicar no GitHub.** O versionamento é estritamente local; nenhum remote foi configurado.
+- **Git local inicializado em 02/12/2026**, branch `main`, com identidade local `Gabriel <gabriel@localhost>` (ajustável).
 - **`target/` não faz parte do projeto:** é descartável e regenerável.

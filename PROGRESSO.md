@@ -1,19 +1,19 @@
 # Progresso — RustIDE
 
 > Arquivo de acompanhamento do desenvolvimento. Atualizado ao final de cada etapa concluída.
-> **Última atualização:** 2026-12-02 04:17
-> **Fase atual:** P0 — Higiene do projeto
-> **Próxima ação:** criar o repositório git local e fazer o primeiro commit.
+> **Última atualização:** 2026-12-02 04:20
+> **Fase atual:** P0 concluído — iniciando P1
+> **Próxima ação:** M06 — executar comandos em thread separada com saída em tempo real.
 
 ---
 
 ## P0 — Higiene do projeto
 
 - [x] **M01** — Formatar o código com `cargo fmt --all`
-- [ ] **M02** — Criar repositório git local e fazer o primeiro commit
+- [x] **M02** — Criar repositório git local e fazer o primeiro commit
 - [x] **M03** — Atualizar o binário debug (`cargo build`)
 - [x] **M04** — Corrigir trechos do README (feito: “oculta” → “mostra”; removida referência a `QSyntaxHighlighter`)
-- [ ] **M05** — Revisar o `.gitignore`
+- [x] **M05** — Revisar o `.gitignore`
 
 ---
 
@@ -43,12 +43,33 @@
 - Binário atualizado: `target/debug/rustide-ui` (02/12/2026 04:16, ~399 MB).
 - Build concluído em 7 s (cache aquecido).
 
+### 2026-12-02 04:18 — M02 concluído
+
+- Repositório git local criado com `git init -b main`.
+- Identidade configurada apenas no repositório: `Gabriel <gabriel@localhost>`.
+- Primeiro commit: `0179aab` — “Initial commit: MVP da RustIDE”.
+- 8 arquivos versionados (código, README, PROGRESSO, planilha, Cargo).
+- Nenhum remote configurado (`git remote -v` vazio).
+- `git status` limpo após o commit.
+
+### 2026-12-02 04:19 — M05 concluído
+
+- `.gitignore` revisado; adicionado `*.rs.bk` aos padrões existentes.
+- `target/` confirmado como ignorado (`git check-ignore`).
+- `git status` continua limpo após o build.
+
+### 2026-12-02 04:20 — P0 concluído
+
+- M01, M02, M03, M04 e M05 concluídos.
+- Código formatado, binário atualizado, git local ativo e `.gitignore` revisado.
+- Próxima etapa: P1, começando por M06 (execução assíncrona).
+
 ---
 
 ## Decisões
 
-- Versionamento **somente local**; nenhum remote será configurado.
-- Identidade git local prevista: `Gabriel <gabriel@localhost>` (pode ser ajustada depois).
+- Versionamento **somente local**; nenhum remote foi configurado.
+- Identidade git local configurada: `Gabriel <gabriel@localhost>` (pode ser ajustada depois).
 - `target/` permanece fora do repositório por ser cache regenerável.
 
 ---
