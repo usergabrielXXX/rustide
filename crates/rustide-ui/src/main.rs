@@ -1,7 +1,11 @@
 use eframe::egui;
 use std::fs;
+use std::io::Read;
 use std::path::PathBuf;
-use std::process::Command;
+use std::process::{Command, Stdio};
+use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::thread;
+use std::time::Duration;
 
 fn main() -> eframe::Result<()> {
     let options = eframe::NativeOptions {
@@ -24,6 +28,94 @@ struct RustIdeApp {
     editor_text: String,
     output: String,
     command: String,
+    process: Option<RunningProcess>,
+}
+
+#[derive(Debug)]
+enum ProcessEvent {
+    Output(String),
+    Finished(Option<i32>),
+    Failed(String),
+}
+
+struct RunningProcess {
+    events: Receiver<ProcessEvent>,
+}
+
+impl RunningProcess {
+    fn spawn(command: String, cwd: PathBuf) -> Self {
+        let (sender, events) = mpsc::channel();
+
+        thread::spawn(move || {
+            let mut child = match Command::new("bash")
+                .arg("-lc")
+                .arg(&command)
+                .current_dir(&cwd)
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+            {
+                Ok(child) => child,
+                Err(err) => {
+                    let _ = sender.send(ProcessEvent::Failed(err.to_string()));
+                    let _ = sender.send(ProcessEvent::Finished(None));
+                    return;
+                }
+            };
+
+            let readers: Vec<_> = [
+                child
+                    .stdout
+                    .take()
+                    .map(|stdout| Box::new(stdout) as Box<dyn Read + Send>),
+                child
+                    .stderr
+                    .take()
+                    .map(|stderr| Box::new(stderr) as Box<dyn Read + Send>),
+            ]
+            .into_iter()
+            .flatten()
+            .map(|reader| spawn_reader(reader, sender.clone()))
+            .collect();
+
+            let status = child.wait();
+            for reader in readers {
+                let _ = reader.join();
+            }
+
+            match status {
+                Ok(status) => {
+                    let _ = sender.send(ProcessEvent::Finished(status.code()));
+                }
+                Err(err) => {
+                    let _ = sender.send(ProcessEvent::Failed(err.to_string()));
+                    let _ = sender.send(ProcessEvent::Finished(None));
+                }
+            }
+        });
+
+        Self { events }
+    }
+}
+
+fn spawn_reader(
+    mut reader: Box<dyn Read + Send>,
+    sender: mpsc::Sender<ProcessEvent>,
+) -> thread::JoinHandle<()> {
+    thread::spawn(move || {
+        let mut buffer = [0_u8; 4096];
+        loop {
+            match reader.read(&mut buffer) {
+                Ok(0) | Err(_) => break,
+                Ok(read) => {
+                    let text = String::from_utf8_lossy(&buffer[..read]).into_owned();
+                    if sender.send(ProcessEvent::Output(text)).is_err() {
+                        break;
+                    }
+                }
+            }
+        }
+    })
 }
 
 impl RustIdeApp {
@@ -79,6 +171,10 @@ impl RustIdeApp {
     }
 
     fn run_command(&mut self) {
+        if self.process.is_some() {
+            return;
+        }
+
         let command = self.command.trim().to_string();
         if command.is_empty() {
             return;
@@ -89,34 +185,56 @@ impl RustIdeApp {
             .clone()
             .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
 
-        let result = Command::new("bash")
-            .arg("-lc")
-            .arg(&command)
-            .current_dir(&cwd)
-            .output();
+        self.output.push_str(&format!("$ {command}\n"));
+        self.process = Some(RunningProcess::spawn(command, cwd));
+    }
 
-        match result {
-            Ok(out) => {
-                self.output.push_str(&format!("$ {command}\n"));
-                if !out.stdout.is_empty() {
-                    self.output.push_str(&String::from_utf8_lossy(&out.stdout));
-                }
-                if !out.stderr.is_empty() {
-                    self.output.push_str(&String::from_utf8_lossy(&out.stderr));
-                }
-                if !self.output.ends_with('\n') {
-                    self.output.push('\n');
+    fn poll_process(&mut self) {
+        let mut events = Vec::new();
+        let mut disconnected = false;
+
+        if let Some(process) = &self.process {
+            loop {
+                match process.events.try_recv() {
+                    Ok(event) => events.push(event),
+                    Err(TryRecvError::Empty) => break,
+                    Err(TryRecvError::Disconnected) => {
+                        disconnected = true;
+                        break;
+                    }
                 }
             }
-            Err(err) => {
-                self.output
-                    .push_str(&format!("Falha ao executar comando: {err}\n"));
+        }
+
+        let mut finished = false;
+        for event in events {
+            match event {
+                ProcessEvent::Output(text) => self.output.push_str(&text),
+                ProcessEvent::Finished(_code) => finished = true,
+                ProcessEvent::Failed(message) => {
+                    self.output
+                        .push_str(&format!("Falha ao executar comando: {message}\n"));
+                }
             }
+        }
+
+        if finished || disconnected {
+            if !self.output.ends_with('\n') {
+                self.output.push('\n');
+            }
+            self.process = None;
         }
     }
 }
 
 impl eframe::App for RustIdeApp {
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.poll_process();
+        if self.process.is_some() {
+            ctx.request_repaint_after(Duration::from_millis(30));
+        }
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         egui::Panel::top("menu_bar").show(ui, |ui| {
             egui::MenuBar::new().ui(ui, |ui| {
@@ -153,8 +271,17 @@ impl eframe::App for RustIdeApp {
                         .lost_focus()
                         && ui.input(|i| i.key_pressed(egui::Key::Enter));
 
-                    if ui.button("Executar").clicked() || run {
+                    let running = self.process.is_some();
+                    if ui
+                        .add_enabled(!running, egui::Button::new("Executar"))
+                        .clicked()
+                        || (run && !running)
+                    {
                         self.run_command();
+                    }
+                    if running {
+                        ui.spinner();
+                        ui.label("Executando...");
                     }
                 });
 
@@ -217,5 +344,67 @@ impl eframe::App for RustIdeApp {
                 );
             });
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::mpsc::RecvTimeoutError;
+    use std::time::Instant;
+
+    fn collect_until_finished(
+        events: Receiver<ProcessEvent>,
+        timeout: Duration,
+    ) -> (String, Option<i32>) {
+        let deadline = Instant::now() + timeout;
+        let mut output = String::new();
+
+        loop {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            match events.recv_timeout(remaining) {
+                Ok(ProcessEvent::Output(text)) => output.push_str(&text),
+                Ok(ProcessEvent::Finished(code)) => return (output, code),
+                Ok(ProcessEvent::Failed(message)) => panic!("falha inesperada: {message}"),
+                Err(RecvTimeoutError::Timeout) => panic!("tempo esgotado ao esperar o processo"),
+                Err(RecvTimeoutError::Disconnected) => {
+                    panic!("canal desconectado antes de Finished")
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn streams_output_and_reports_exit_code() {
+        let process = RunningProcess::spawn(
+            "printf 'primeira\\n'; printf 'segunda\\n'; exit 7".to_string(),
+            std::env::temp_dir(),
+        );
+
+        let (output, code) = collect_until_finished(process.events, Duration::from_secs(10));
+
+        assert_eq!(output, "primeira\nsegunda\n");
+        assert_eq!(code, Some(7));
+    }
+
+    #[test]
+    fn streams_output_before_process_finishes() {
+        let process = RunningProcess::spawn(
+            "printf 'inicio\\n'; sleep 2; printf 'fim\\n'".to_string(),
+            std::env::temp_dir(),
+        );
+
+        let first = process
+            .events
+            .recv_timeout(Duration::from_secs(5))
+            .expect("primeiro evento não chegou");
+        assert!(
+            matches!(first, ProcessEvent::Output(ref text) if text.contains("inicio")),
+            "esperava saída inicial, veio {first:?}"
+        );
+
+        let (rest, code) = collect_until_finished(process.events, Duration::from_secs(10));
+        assert!(rest.contains("fim"));
+        assert_eq!(code, Some(0));
     }
 }

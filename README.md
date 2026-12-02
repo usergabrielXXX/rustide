@@ -48,12 +48,12 @@ O projeto é um workspace com um único crate: `crates/rustide-ui`.
 |---|---|
 | Compilação (`cargo check`) | ✅ OK |
 | Clippy | ✅ sem avisos |
-| Testes | ⚠️ 0 testes |
+| Testes | ✅ 2 testes do runner assíncrono |
 | Formatação (`cargo fmt --check`) | ✅ OK (sem diferenças) |
 | Versionamento | ✅ git local, branch `main`, sem remote |
 | Binário debug | ✅ atualizado em 02/12/2026 |
 | Tamanho de `target/` | 3,1 GB (cache de build, regenerável) |
-| Código-fonte | 214 linhas em `main.rs` |
+| Código-fonte | 410 linhas em `main.rs` (≈230 de aplicação + 181 de testes) |
 | Documentação | este README + `PROGRESSO.md` |
 
 > O binário `target/debug/rustide-ui` foi recompilado em 02/12/2026 04:16 e reflete o fonte atual.
@@ -74,7 +74,7 @@ rustide/
     └── rustide-ui/
         ├── Cargo.toml         # eframe + rfd
         └── src/
-            └── main.rs        # aplicação inteira (214 linhas)
+            └── main.rs        # aplicação inteira (410 linhas, incluindo testes)
 ```
 
 ### 4.2 Janela e layout
@@ -115,7 +115,9 @@ rustide/
   `cargo build`, `./main`, `cmake --build build`.
 - Botão `Executar` ou tecla Enter.
 - Executa via `bash -lc <comando>` no diretório da pasta aberta.
-- Captura stdout e stderr e anexa ao painel de saída.
+- O comando roda em **thread separada**: a interface continua responsiva durante builds longos.
+- stdout e stderr são lidos por threads próprias e transmitidos à UI por canal, aparecendo **em tempo real**.
+- O botão `Executar` fica desabilitado enquanto há um comando em execução.
 - Se nenhuma pasta estiver aberta, usa o diretório atual do processo.
 
 ### 4.7 Saída
@@ -123,13 +125,14 @@ rustide/
 - Painel inferior com histórico acumulado dos comandos.
 - Fonte monoespaçada, rolagem automática para o final.
 - Mostra o comando executado antes da saída.
+- O histórico ainda não tem limite de tamanho nem botão de limpar (M10).
 
 ---
 
 ## 5. Pontos fortes
 
 1. **MVP realmente funcional:** abre pasta, edita, salva e executa comandos.
-2. **Código muito pequeno e legível:** 214 linhas em um único arquivo, fácil de entender e refatorar.
+2. **Código pequeno e legível:** ≈230 linhas de aplicação em um único arquivo, fácil de entender e refatorar.
 3. **Stack moderna:** Rust edition 2024, `eframe`/`egui` 0.37.
 4. **Segurança de memória do Rust:** sem `unsafe`, sem gerenciamento manual de memória.
 5. **Poucas dependências diretas:** apenas `eframe` e `rfd`.
@@ -171,11 +174,9 @@ rustide/
 
 ### 6.3 Execução de comandos
 
-- **Bloqueante:** `Command::output()` roda de forma síncrona; um build longo congela a interface.
-- **Sem streaming:** a saída só aparece quando o processo termina.
-- **Sem botão “Parar”/cancelar** nem timeout.
-- **Sem código de saída** exibido ao final.
-- stdout e stderr são concatenados no mesmo painel, sem distinção visual.
+- **Sem botão “Parar”/cancelar** nem timeout (M07).
+- **Sem código de saída** exibido ao final (M07).
+- stdout e stderr são concatenados no mesmo painel, sem distinção visual (M08).
 - Usa `bash -lc`, que carrega o perfil de login do shell; o ambiente pode variar.
 - Não há histórico de comandos nem execução de configurações de build salvas.
 
@@ -190,7 +191,7 @@ rustide/
 
 ### 6.5 Engenharia e processo
 
-- **Sem testes** (0 testes unitários ou de integração).
+- **Cobertura de testes ainda mínima:** 2 testes do runner assíncrono; não há testes de UI, filesystem ou integração (M16).
 - Sem CI nem hook de pre-commit; `fmt`, Clippy e testes ainda são executados manualmente.
 - Histórico git ainda curto: primeiro commit em 02/12/2026; sem remote por decisão.
 - README e planilha de melhorias precisam ser mantidos sincronizados com o código.
@@ -227,7 +228,7 @@ rustide/
 ### Prioridade 1 — usabilidade básica
 
 - [ ] Estado “modificado” por arquivo + confirmação ao trocar/fechar.
-- [ ] Execução assíncrona de comandos (thread + canal) e saída em tempo real.
+- [x] Execução assíncrona de comandos (thread + canal) e saída em tempo real.
 - [ ] Botão “Parar” e exibição do código de saída.
 - [ ] Painel de saída somente leitura.
 - [ ] Árvore de diretórios recursiva com expandir/colapsar.
@@ -288,6 +289,7 @@ O binário de desenvolvimento fica em `target/debug/rustide-ui`.
 | 30/11/2026 | Estrutura inicial do workspace, MVP e primeiro build do binário. |
 | 02/12/2026 | Revisão do estado do projeto; decisão de manter Rust + egui; criação deste README detalhado. |
 | 02/12/2026 | P0 concluído: rustfmt, git local (commit `0179aab`), binário recompilado e `.gitignore` revisado. |
+| 02/12/2026 | M06 concluído: comandos assíncronos em thread separada, stdout/stderr em tempo real e 2 testes do runner. |
 
 ---
 

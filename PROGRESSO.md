@@ -1,9 +1,9 @@
 # Progresso — RustIDE
 
 > Arquivo de acompanhamento do desenvolvimento. Atualizado ao final de cada etapa concluída.
-> **Última atualização:** 2026-12-02 04:22
-> **Fase atual:** P0 concluído — iniciando P1
-> **Próxima ação:** M06 — executar comandos em thread separada com saída em tempo real.
+> **Última atualização:** 2026-12-02 08:54
+> **Fase atual:** P1 em andamento — M06 concluído
+> **Próxima ação:** M07 — botão Parar e exibição do código de saída.
 
 ---
 
@@ -14,6 +14,23 @@
 - [x] **M03** — Atualizar o binário debug (`cargo build`)
 - [x] **M04** — Corrigir trechos do README (feito: “oculta” → “mostra”; removida referência a `QSyntaxHighlighter`)
 - [x] **M05** — Revisar o `.gitignore`
+
+---
+
+## P1 — Usabilidade básica
+
+- [x] **M06** — Executar comandos em thread separada com saída em tempo real
+- [ ] **M07** — Botão Parar e exibição do código de saída
+- [ ] **M08** — Distinguir stderr de stdout na saída
+- [ ] **M09** — Tornar o painel de saída somente leitura
+- [ ] **M10** — Limitar o crescimento da saída e adicionar botão Limpar
+- [ ] **M11** — Indicador de arquivo modificado e confirmação ao trocar/fechar
+- [ ] **M12** — Limpar o estado ao abrir outra pasta
+- [ ] **M13** — Árvore de diretórios recursiva com expandir/colapsar
+- [ ] **M14** — Mostrar erros de `read_dir` e de leitura de arquivo
+- [ ] **M15** — Separar `main.rs` em módulos
+- [ ] **M16** — Primeiros testes unitários
+- [ ] **M17** — Abas para múltiplos arquivos abertos
 
 ---
 
@@ -71,6 +88,16 @@
 - `cargo test --workspace`: 0 testes, execução OK.
 - Documentação do P0 commitada em `746c78d`.
 - `git status` limpo; nenhum remote configurado.
+
+### 2026-12-02 08:54 — M06 concluído
+
+- `run_command` agora apenas inicia um `RunningProcess`; o comando roda em thread separada.
+- stdout e stderr são lidos por duas threads leitoras e enviados por canal (`mpsc`) para a UI.
+- `App::logic` drena os eventos a cada frame e pede repaint a cada 30 ms enquanto houver processo ativo.
+- Saída aparece em fluxo, sem bloquear a interface; o botão `Executar` fica desabilitado durante a execução.
+- Eventos criados: `Output(String)`, `Finished(Option<i32>)` e `Failed(String)`.
+- Adicionados 2 testes: streaming antes do término e propagação do código de saída.
+- Verificação: `cargo fmt --check` OK, `cargo clippy --workspace --all-targets -- -D warnings` OK, `cargo test --workspace` com 2 testes passando.
 
 ---
 
