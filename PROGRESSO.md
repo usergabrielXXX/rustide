@@ -1,7 +1,7 @@
 # Progresso — RustIDE
 
 > Arquivo de acompanhamento do desenvolvimento. Atualizado ao final de cada etapa concluída.
-> **Última atualização:** 2026-12-02 04:20
+> **Última atualização:** 2026-12-02 04:22
 > **Fase atual:** P0 concluído — iniciando P1
 > **Próxima ação:** M06 — executar comandos em thread separada com saída em tempo real.
 
@@ -63,6 +63,14 @@
 - M01, M02, M03, M04 e M05 concluídos.
 - Código formatado, binário atualizado, git local ativo e `.gitignore` revisado.
 - Próxima etapa: P1, começando por M06 (execução assíncrona).
+
+### 2026-12-02 04:22 — Verificação final do P0
+
+- `cargo fmt --all -- --check`: OK.
+- `cargo clippy --workspace --all-targets`: sem avisos.
+- `cargo test --workspace`: 0 testes, execução OK.
+- Documentação do P0 commitada em `746c78d`.
+- `git status` limpo; nenhum remote configurado.
 
 ---
 
