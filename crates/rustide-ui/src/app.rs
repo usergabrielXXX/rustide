@@ -34,6 +34,15 @@ enum FileDialogState {
 }
 
 #[derive(Default)]
+struct FindBarState {
+    open: bool,
+    query: String,
+    replace: String,
+    case_sensitive: bool,
+    status: String,
+}
+
+#[derive(Default)]
 pub struct RustIdeApp {
     workspace_dir: Option<PathBuf>,
     file_tree: Vec<FileNode>,
@@ -45,6 +54,7 @@ pub struct RustIdeApp {
     pending_action: Option<PendingAction>,
     close_confirmed: bool,
     file_dialog: Option<FileDialogState>,
+    find: FindBarState,
 }
 
 impl RustIdeApp {
@@ -424,13 +434,14 @@ impl RustIdeApp {
     }
 
     fn handle_shortcuts(&mut self, ctx: &egui::Context) {
-        let (ctrl_o, ctrl_s, ctrl_w, ctrl_enter) = ctx.input(|i| {
+        let (ctrl_o, ctrl_s, ctrl_w, ctrl_enter, ctrl_f) = ctx.input(|i| {
             let ctrl = i.modifiers.ctrl || i.modifiers.command;
             (
                 ctrl && i.key_pressed(egui::Key::O),
                 ctrl && i.key_pressed(egui::Key::S),
                 ctrl && i.key_pressed(egui::Key::W),
                 ctrl && i.key_pressed(egui::Key::Enter),
+                ctrl && i.key_pressed(egui::Key::F),
             )
         });
 
@@ -446,6 +457,45 @@ impl RustIdeApp {
         if ctrl_enter {
             self.run_command();
         }
+        if ctrl_f {
+            self.find.open = true;
+        }
+    }
+
+    fn compute_find_matches(text: &str, query: &str, case_sensitive: bool) -> Vec<(usize, usize)> {
+        if query.is_empty() {
+            return Vec::new();
+        }
+        let text_chars: Vec<char> = text.chars().collect();
+        let query_chars: Vec<char> = if case_sensitive {
+            query.chars().collect()
+        } else {
+            query.chars().flat_map(|c| c.to_lowercase()).collect()
+        };
+        if query_chars.is_empty() || query_chars.len() > text_chars.len() {
+            return Vec::new();
+        }
+
+        let mut matches = Vec::new();
+        let mut i = 0;
+        while i + query_chars.len() <= text_chars.len() {
+            let window = &text_chars[i..i + query_chars.len()];
+            let is_match = if case_sensitive {
+                window == query_chars.as_slice()
+            } else {
+                window
+                    .iter()
+                    .flat_map(|c| c.to_lowercase())
+                    .eq(query_chars.iter().copied())
+            };
+            if is_match {
+                matches.push((i, i + query_chars.len()));
+                i += query_chars.len().max(1);
+            } else {
+                i += 1;
+            }
+        }
+        matches
     }
 
     fn show_file_dialog_modal(&mut self, ctx: &egui::Context) {
@@ -1048,18 +1098,128 @@ impl eframe::App for RustIdeApp {
             ui.heading(self.editor.title());
             ui.separator();
 
+            let mut find_action: Option<&str> = None;
+            if self.find.open {
+                ui.horizontal(|ui| {
+                    ui.label("Buscar:");
+                    ui.add(egui::TextEdit::singleline(&mut self.find.query).desired_width(180.0));
+                    ui.label("Substituir:");
+                    ui.add(egui::TextEdit::singleline(&mut self.find.replace).desired_width(180.0));
+                    ui.checkbox(&mut self.find.case_sensitive, "Aa");
+                    if ui.button("Anterior").clicked() {
+                        find_action = Some("prev");
+                    }
+                    if ui.button("Próximo").clicked() {
+                        find_action = Some("next");
+                    }
+                    if ui.button("Substituir").clicked() {
+                        find_action = Some("replace");
+                    }
+                    if ui.button("Todos").clicked() {
+                        find_action = Some("replace_all");
+                    }
+                    if ui.button("Fechar").clicked() {
+                        self.find.open = false;
+                    }
+                });
+                if !self.find.status.is_empty() {
+                    ui.label(&self.find.status);
+                }
+                ui.separator();
+            }
+
             egui::ScrollArea::both().show(ui, |ui| {
                 if let Some(idx) = self.editor.active {
                     if let Some(doc) = self.editor.documents.get_mut(idx) {
-                        let response = ui.add(
-                            egui::TextEdit::multiline(&mut doc.text)
-                                .font(egui::TextStyle::Monospace)
-                                .code_editor()
-                                .desired_width(f32::INFINITY)
-                                .desired_rows(30),
-                        );
-                        if response.changed() {
+                        let editor_id = egui::Id::unique(("editor_text", idx));
+                        let mut output = egui::TextEdit::multiline(&mut doc.text)
+                            .id(editor_id)
+                            .font(egui::TextStyle::Monospace)
+                            .code_editor()
+                            .desired_width(f32::INFINITY)
+                            .desired_rows(30)
+                            .show(ui);
+                        if output.response.changed() {
                             doc.dirty = true;
+                        }
+
+                        if let Some(action) = find_action {
+                            let matches = Self::compute_find_matches(
+                                &doc.text,
+                                &self.find.query,
+                                self.find.case_sensitive,
+                            );
+                            let cursor = output
+                                .state
+                                .cursor
+                                .char_range()
+                                .map(|r| r.primary.index.0)
+                                .unwrap_or(0);
+                            match action {
+                                "next" | "prev" => {
+                                    if matches.is_empty() {
+                                        self.find.status = "Nenhuma ocorrência.".to_string();
+                                    } else {
+                                        let pos = if action == "next" {
+                                            matches
+                                                .iter()
+                                                .position(|(s, _)| *s > cursor)
+                                                .unwrap_or(0)
+                                        } else {
+                                            matches
+                                                .iter()
+                                                .rposition(|(s, _)| *s < cursor)
+                                                .unwrap_or(matches.len() - 1)
+                                        };
+                                        let (s, e) = matches[pos];
+                                        let range = egui::text::CCursorRange::two(
+                                            egui::text::CCursor::new(s),
+                                            egui::text::CCursor::new(e),
+                                        );
+                                        output.state.cursor.set_char_range(Some(range));
+                                        output.state.store(ui.ctx(), editor_id);
+                                        self.find.status = format!("{}/{}", pos + 1, matches.len());
+                                    }
+                                }
+                                "replace" => {
+                                    if let Some((s, e)) = matches
+                                        .iter()
+                                        .find(|(s, e)| *s <= cursor && cursor <= *e)
+                                        .copied()
+                                        .or_else(|| matches.first().copied())
+                                    {
+                                        let mut chars: Vec<char> = doc.text.chars().collect();
+                                        chars.splice(s..e, self.find.replace.chars());
+                                        doc.text = chars.into_iter().collect();
+                                        doc.dirty = true;
+                                        let new_end = s + self.find.replace.chars().count();
+                                        let range = egui::text::CCursorRange::two(
+                                            egui::text::CCursor::new(s),
+                                            egui::text::CCursor::new(new_end),
+                                        );
+                                        output.state.cursor.set_char_range(Some(range));
+                                        output.state.store(ui.ctx(), editor_id);
+                                        self.find.status = "Substituído 1 ocorrência.".to_string();
+                                    } else {
+                                        self.find.status = "Nenhuma ocorrência.".to_string();
+                                    }
+                                }
+                                "replace_all" => {
+                                    if matches.is_empty() {
+                                        self.find.status = "Nenhuma ocorrência.".to_string();
+                                    } else {
+                                        let mut chars: Vec<char> = doc.text.chars().collect();
+                                        for (s, e) in matches.iter().rev() {
+                                            chars.splice(*s..*e, self.find.replace.chars());
+                                        }
+                                        doc.text = chars.into_iter().collect();
+                                        doc.dirty = true;
+                                        self.find.status =
+                                            format!("Substituídas {} ocorrências.", matches.len());
+                                    }
+                                }
+                                _ => {}
+                            }
                         }
                     }
                 } else {
