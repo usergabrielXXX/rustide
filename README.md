@@ -1,0 +1,297 @@
+# RustIDE
+
+Protótipo pessoal de uma IDE em Rust, inspirada no Code::Blocks e com toques de UX do Visual Studio.
+
+> **Status:** MVP inicial funcional, em desenvolvimento.
+> **Última revisão deste documento:** 02/12/2026.
+> **Decisão de stack:** manter Rust + egui (a migração para C++20 + Qt foi considerada e descartada).
+
+---
+
+## 1. Objetivo
+
+Construir uma IDE leve para projetos C/C++ (e, se fizer sentido, outras linguagens), com foco em:
+
+- abrir uma pasta de projeto;
+- navegar e editar arquivos;
+- compilar e executar comandos mostrando a saída;
+- evoluir depois para destaque de sintaxe, LSP e debug.
+
+### MVP definido inicialmente
+
+- [x] Abrir uma pasta
+- [x] Listar arquivos
+- [x] Editar e salvar arquivos
+- [x] Executar comandos de build/run e mostrar saída
+
+---
+
+## 2. Stack e ambiente
+
+| Item | Valor |
+|---|---|
+| Linguagem | Rust 1.100.0 (edition 2024) |
+| UI | `eframe` / `egui` 0.37 |
+| Diálogos nativos | `rfd` 0.18 |
+| Build | Cargo workspace |
+| Licença | GPL-3.0-or-later |
+| SO de desenvolvimento | Linux Mint 22.3 (base Ubuntu 24.04), x86_64 |
+| Dependências diretas | apenas 2 (`eframe`, `rfd`) |
+
+O projeto é um workspace com um único crate: `crates/rustide-ui`.
+
+---
+
+## 3. Estado atual (resumo)
+
+| Aspecto | Estado |
+|---|---|
+| Compilação (`cargo check`) | ✅ OK |
+| Clippy | ✅ sem avisos |
+| Testes | ⚠️ 0 testes |
+| Formatação (`cargo fmt --check`) | ⚠️ pendente (há diffs) |
+| Versionamento | ❌ não é repositório git |
+| Binário debug | ⚠️ existe, mas está desatualizado em relação ao fonte |
+| Tamanho de `target/` | 3,1 GB (cache de build, regenerável) |
+| Código-fonte | 214 linhas em `main.rs` |
+| Documentação | este README |
+
+> O binário `target/debug/rustide-ui` foi gerado em 30/11/2026, mas o fonte foi alterado em 02/12/2026. Rode `cargo run`/`cargo build` para atualizar.
+
+---
+
+## 4. O que já foi feito
+
+### 4.1 Estrutura do projeto
+
+```
+rustide/
+├── Cargo.toml                 # workspace
+├── Cargo.lock
+├── .gitignore                 # ignora /target
+├── README.md
+└── crates/
+    └── rustide-ui/
+        ├── Cargo.toml         # eframe + rfd
+        └── src/
+            └── main.rs        # aplicação inteira (214 linhas)
+```
+
+### 4.2 Janela e layout
+
+- Janela nativa de 1280×720 com `eframe::run_native`.
+- Layout em painéis:
+  - menu superior (`Arquivo`, `Ajuda`);
+  - árvore de arquivos à esquerda (260 px, redimensionável);
+  - editor central;
+  - painel de saída inferior (180 px, redimensionável).
+- Tema e widgets padrão do egui.
+
+### 4.3 Abrir pasta
+
+- Menu `Arquivo → Abrir pasta...`.
+- Diálogo nativo via `rfd::FileDialog::pick_folder`.
+- Lista os arquivos **do nível raiz** da pasta escolhida, em ordem alfabética.
+- Mostra o caminho da pasta aberta no painel esquerdo.
+
+### 4.4 Editor
+
+- Abre arquivos de texto UTF-8 ao clicar na lista.
+- Editor multilinha em fonte monoespaçada (`TextStyle::Monospace` + `code_editor()`).
+- Mostra o caminho completo do arquivo aberto no topo do painel central.
+- Rolagem horizontal e vertical.
+- Sem abas: apenas um arquivo por vez.
+
+### 4.5 Salvar
+
+- Menu `Arquivo → Salvar`.
+- Grava o conteúdo do editor no arquivo selecionado via `fs::write`.
+- Mensagens de sucesso/erro vão para o painel de saída.
+- Não há “Salvar como”, nem confirmação de sobrescrita.
+
+### 4.6 Executar comandos
+
+- Campo de comando no painel inferior, com exemplos no placeholder:
+  `cargo build`, `./main`, `cmake --build build`.
+- Botão `Executar` ou tecla Enter.
+- Executa via `bash -lc <comando>` no diretório da pasta aberta.
+- Captura stdout e stderr e anexa ao painel de saída.
+- Se nenhuma pasta estiver aberta, usa o diretório atual do processo.
+
+### 4.7 Saída
+
+- Painel inferior com histórico acumulado dos comandos.
+- Fonte monoespaçada, rolagem automática para o final.
+- Mostra o comando executado antes da saída.
+
+---
+
+## 5. Pontos fortes
+
+1. **MVP realmente funcional:** abre pasta, edita, salva e executa comandos.
+2. **Código muito pequeno e legível:** 214 linhas em um único arquivo, fácil de entender e refatorar.
+3. **Stack moderna:** Rust edition 2024, `eframe`/`egui` 0.37.
+4. **Segurança de memória do Rust:** sem `unsafe`, sem gerenciamento manual de memória.
+5. **Poucas dependências diretas:** apenas `eframe` e `rfd`.
+6. **Compilação incremental rápida:** `cargo check`/`clippy` terminam em poucos segundos com o cache atual.
+7. **Clippy limpo:** nenhum aviso no estado atual.
+8. **Layout já próximo de uma IDE:** menu, árvore, editor e console separados.
+9. **Execução flexível:** como usa o shell, aceita Cargo, CMake, Make, scripts etc. sem integração específica.
+10. **Base boa para evoluir:** a estrutura atual permite adicionar árvore recursiva, abas, LSP e DAP sem reescrever tudo.
+11. **Sem GitHub/remote:** projeto pessoal, sem dependência de serviços externos.
+
+---
+
+## 6. Pontos fracos e limitações
+
+### 6.1 Funcionalidades ausentes
+
+- Árvore de diretórios **não recursiva**: subpastas não aparecem.
+- Sem abas ou múltiplos arquivos abertos ao mesmo tempo.
+- Sem destaque de sintaxe.
+- Sem LSP (`clangd`), autocomplete, ir para definição ou diagnósticos.
+- Sem DAP/debug (breakpoints, step, variáveis).
+- Sem busca/substituição no arquivo ou no projeto.
+- Sem “Novo arquivo”, “Novo projeto”, “Salvar como” ou renomear/excluir.
+- Sem modelo de projeto/workspace (build system, targets, configurações).
+- Sem terminal integrado.
+- Sem plugins/extensões.
+- Sem status bar (linha/coluna, encoding, fim de linha).
+
+### 6.2 UX e edição
+
+- **Perda silenciosa de edições:** trocar de arquivo descarta alterações não salvas, sem aviso.
+- Sem indicador de arquivo “modificado” (dirty state).
+- Sem confirmação ao fechar a janela com alterações pendentes.
+- O painel de saída é um `TextEdit` normal, portanto **editável**, em vez de somente leitura.
+- Sem atalhos de teclado próprios (além de Enter no comando).
+- Sem tema claro/escuro configurável, tamanho de fonte ou preferências.
+- Editor do egui ainda é limitado para uso intenso: seleção, IME, acessibilidade e arquivos grandes não têm o mesmo nível de maturidade de editores dedicados.
+
+### 6.3 Execução de comandos
+
+- **Bloqueante:** `Command::output()` roda de forma síncrona; um build longo congela a interface.
+- **Sem streaming:** a saída só aparece quando o processo termina.
+- **Sem botão “Parar”/cancelar** nem timeout.
+- **Sem código de saída** exibido ao final.
+- stdout e stderr são concatenados no mesmo painel, sem distinção visual.
+- Usa `bash -lc`, que carrega o perfil de login do shell; o ambiente pode variar.
+- Não há histórico de comandos nem execução de configurações de build salvas.
+
+### 6.4 Robustez e tratamento de erros
+
+- Só abre arquivos UTF-8; binários ou encodings diferentes geram erro.
+- Erros de `read_dir` (permissão, pasta removida) são ignorados silenciosamente.
+- Ao abrir outra pasta, `output`, `editor_text` e `selected_file` não são limpos; o arquivo selecionado pode ficar fora do novo workspace.
+- Não verifica se o arquivo foi alterado externamente antes de salvar.
+- Não limita o crescimento do painel de saída (String cresce indefinidamente).
+- `unwrap_or_else` no diretório atual evita panic, mas o fallback pode confundir o usuário.
+
+### 6.5 Engenharia e processo
+
+- **Sem testes** (0 testes unitários ou de integração).
+- `cargo fmt --check` pendente: o código não está formatado no padrão do rustfmt.
+- **Sem git local**, portanto sem histórico, diff ou backup versionado.
+- Sem CI, lint configurado ou checklist de release.
+- README anterior estava desatualizado (falava em separar `core`/`ui`, mas só existe `rustide-ui`).
+- Todo o código em um único `main.rs`, sem separação em módulos (`app`, `editor`, `process`, `fs`).
+- `target/` ocupa 3,1 GB; é regenerável, mas pesa em backups.
+- O binário debug tem ~400 MB e está desatualizado.
+
+### 6.6 Segurança
+
+- Executa comandos arbitrários via shell — comportamento esperado em uma IDE, mas sem confirmação, sandbox ou escopo restrito ao projeto.
+- Não há validação de caminhos ao salvar/abrir.
+
+---
+
+## 7. Riscos técnicos
+
+1. **Interface travando em builds longos** é o problema mais visível hoje.
+2. **Perda de alterações não salvas** pode causar frustração real no uso diário.
+3. **egui como editor de código** pode se tornar um limite conforme o projeto crescer; se isso acontecer, avaliar um widget de editor dedicado ou outra stack.
+4. **Código concentrado em um arquivo** tende a dificultar a manutenção depois de adicionar abas, LSP e debug.
+5. **Ausência de versionamento** significa que qualquer erro local pode apagar progresso sem recuperação.
+
+---
+
+## 8. Próximos passos sugeridos
+
+### Prioridade 0 — higiene do projeto
+
+- [ ] `git init` **local** (sem remote/GitHub) e primeiro commit.
+- [ ] Rodar `cargo fmt --all`.
+- [ ] Rodar `cargo build` para atualizar o binário.
+- [ ] Revisar o `.gitignore` (já ignora `/target`).
+
+### Prioridade 1 — usabilidade básica
+
+- [ ] Estado “modificado” por arquivo + confirmação ao trocar/fechar.
+- [ ] Execução assíncrona de comandos (thread + canal) e saída em tempo real.
+- [ ] Botão “Parar” e exibição do código de saída.
+- [ ] Painel de saída somente leitura.
+- [ ] Árvore de diretórios recursiva com expandir/colapsar.
+- [ ] Abas para múltiplos arquivos.
+
+### Prioridade 2 — produtividade
+
+- [ ] Destacar sintaxe (avaliar soluções para egui e tree-sitter).
+- [ ] Busca/substituição.
+- [ ] “Salvar como”, “Novo arquivo”, renomear/excluir.
+- [ ] Atalhos de teclado (abrir, salvar, executar, fechar aba).
+- [ ] Persistir última pasta/comandos.
+
+### Prioridade 3 — IDE de verdade
+
+- [ ] Integração com `clangd` (LSP): diagnósticos, completion, go-to-definition.
+- [ ] Integração DAP para debug (provavelmente via `gdb`/`lldb`).
+- [ ] Modelo de projeto/workspace com configurações de build.
+- [ ] Sistema de plugins.
+
+---
+
+## 9. Como compilar e rodar
+
+Pré-requisitos: Rust instalado (`rustup`), ambiente gráfico (X11/Wayland) e as dependências de sistema do egui/eframe.
+
+```bash
+cd ~/rustide
+
+# desenvolvimento (recompila se necessário)
+cargo run -p rustide-ui
+
+# verificação rápida
+cargo check --workspace
+cargo clippy --workspace --all-targets
+cargo fmt --all -- --check
+cargo test --workspace
+
+# build release
+cargo build --release -p rustide-ui
+```
+
+O binário de desenvolvimento fica em `target/debug/rustide-ui`.
+
+### Sobre o `target/`
+
+- `target/` é cache de compilação, não código-fonte.
+- O projeto em si (sem `target/`) ocupa cerca de 152 KB.
+- Para liberar espaço: `cargo clean` (remove ~3,1 GB; o próximo build demora mais).
+- Para backups, copie apenas `crates/`, `Cargo.toml`, `Cargo.lock`, `README.md` e `.gitignore`.
+
+---
+
+## 10. Histórico
+
+| Data | Marco |
+|---|---|
+| 30/11/2026 | Estrutura inicial do workspace, MVP e primeiro build do binário. |
+| 02/12/2026 | Revisão do estado do projeto; decisão de manter Rust + egui; criação deste README detalhado. |
+
+---
+
+## 11. Decisões registradas
+
+- **Manter Rust + egui** em vez de migrar para C++20 + Qt. A migração foi considerada, mas o projeto é pessoal e o MVP atual já cobre o essencial; o custo de reescrita não se justifica neste momento.
+- **Não publicar no GitHub.** Se houver versionamento, será um repositório git estritamente local.
+- **`target/` não faz parte do projeto:** é descartável e regenerável.

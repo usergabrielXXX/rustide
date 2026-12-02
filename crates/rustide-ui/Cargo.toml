@@ -1,0 +1,9 @@
+[package]
+name = "rustide-ui"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[dependencies]
+eframe = "0.37.0"
+rfd = "0.18.0"

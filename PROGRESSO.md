@@ -1,0 +1,75 @@
+# Progresso — RustIDE
+
+> Arquivo de acompanhamento do desenvolvimento. Atualizado ao final de cada etapa concluída.
+> **Última atualização:** 2026-12-02 04:17
+> **Fase atual:** P0 — Higiene do projeto
+> **Próxima ação:** criar o repositório git local e fazer o primeiro commit.
+
+---
+
+## P0 — Higiene do projeto
+
+- [x] **M01** — Formatar o código com `cargo fmt --all`
+- [ ] **M02** — Criar repositório git local e fazer o primeiro commit
+- [x] **M03** — Atualizar o binário debug (`cargo build`)
+- [x] **M04** — Corrigir trechos do README (feito: “oculta” → “mostra”; removida referência a `QSyntaxHighlighter`)
+- [ ] **M05** — Revisar o `.gitignore`
+
+---
+
+## Log de andamento
+
+### 2026-12-02 04:15 — P0 iniciado
+
+- Estado verificado:
+  - `cargo check` OK;
+  - Clippy sem avisos;
+  - 0 testes;
+  - `cargo fmt --check` com 66 linhas de diferença;
+  - binário debug de 30/11/2026, fonte de 02/12/2026 (binário desatualizado);
+  - projeto ainda sem git.
+- Identidade git global ausente (`user.name` e `user.email` vazios).
+- Decisão: configurar identidade **apenas no repositório local**, sem remote/GitHub.
+
+### 2026-12-02 04:16 — M01 concluído
+
+- Executado `cargo fmt --all`.
+- `cargo fmt --all -- --check` passou sem diferenças.
+- `main.rs` formatado (66 linhas de diff eliminadas).
+
+### 2026-12-02 04:17 — M03 concluído
+
+- Executado `cargo build -p rustide-ui`.
+- Binário atualizado: `target/debug/rustide-ui` (02/12/2026 04:16, ~399 MB).
+- Build concluído em 7 s (cache aquecido).
+
+---
+
+## Decisões
+
+- Versionamento **somente local**; nenhum remote será configurado.
+- Identidade git local prevista: `Gabriel <gabriel@localhost>` (pode ser ajustada depois).
+- `target/` permanece fora do repositório por ser cache regenerável.
+
+---
+
+## Próximos passos (depois do P0)
+
+1. M06 — execução de comandos em thread separada com saída em tempo real.
+2. M09/M10 — saída somente leitura e botão Limpar.
+3. M11/M12 — dirty state e limpeza ao trocar de pasta.
+4. M13/M15/M16 — árvore recursiva, modularização e primeiros testes.
+
+---
+
+## Como retomar
+
+```bash
+cd ~/rustide
+git status
+cargo check --workspace
+cargo clippy --workspace --all-targets
+cargo test --workspace
+```
+
+Consultar também `README.md` e `RustIDE_melhorias.xlsx` (aba “Melhorias”).
