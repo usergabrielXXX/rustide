@@ -1,9 +1,9 @@
 # Progresso — RustIDE
 
 > Arquivo de acompanhamento do desenvolvimento. Atualizado ao final de cada etapa concluída.
-> **Última atualização:** 2026-12-02 09:58
-> **Fase atual:** P1 em andamento — M06 a M16 concluídos
-> **Próxima ação:** M17 — abas para múltiplos arquivos abertos.
+> **Última atualização:** 2026-12-02 10:12
+> **Fase atual:** P1 concluído — iniciando P2
+> **Próxima ação:** M18 — atalhos de teclado (abrir, salvar, executar, fechar aba).
 
 ---
 
@@ -30,7 +30,7 @@
 - [x] **M14** — Mostrar erros de `read_dir` e de leitura de arquivo
 - [x] **M15** — Separar `main.rs` em módulos
 - [x] **M16** — Primeiros testes unitários
-- [ ] **M17** — Abas para múltiplos arquivos abertos
+- [x] **M17** — Abas para múltiplos arquivos abertos
 
 ---
 
@@ -167,6 +167,16 @@
 - Adicionado teste de estado do editor (`title` reflete dirty/clear).
 - Suite atual: 7 testes passando (`app`, `editor`, `fs`, `process`).
 - Verificação: `cargo fmt --all -- --check` OK, `cargo clippy --workspace --all-targets -- -D warnings` OK, `cargo test --workspace` com 7 testes passando.
+
+### 2026-12-02 10:12 — M17 concluído
+
+- `EditorState` agora gerencia múltiplos documentos (`OpenDocument`) com `active`, `dirty` por aba.
+- Abrir arquivo já aberto ativa a aba existente; abrir novo arquivo adiciona aba.
+- Barra de abas no editor com nome, indicador `*` para modificado e botão de fechar.
+- Fechar aba suja usa confirmação; ações globais (abrir pasta/fechar app) confirmam quando há alterações não salvas.
+- Salvar grava o documento ativo; confirmação de Salvar em ação global salva todos os dirty.
+- Adicionados testes de editor para reuso de aba e ajuste de aba ativa ao fechar.
+- Verificação: `cargo fmt --all -- --check` OK, `cargo clippy --workspace --all-targets -- -D warnings` OK, `cargo test --workspace` com 9 testes passando.
 
 ---
 

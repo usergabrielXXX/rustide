@@ -22,6 +22,7 @@ enum PendingAction {
     OpenFile(PathBuf),
     PickFolder,
     CloseApp,
+    CloseTab(usize),
 }
 
 #[derive(Default)]
@@ -39,7 +40,7 @@ pub struct RustIdeApp {
 
 impl RustIdeApp {
     fn request_action(&mut self, action: PendingAction) {
-        if self.editor.dirty {
+        if self.editor.any_dirty() {
             self.pending_action = Some(action);
         } else {
             self.execute_action(action);
@@ -51,8 +52,13 @@ impl RustIdeApp {
             PendingAction::OpenFile(path) => self.open_file_now(path),
             PendingAction::PickFolder => self.pick_and_load_folder(),
             PendingAction::CloseApp => {
-                self.editor.dirty = false;
+                for doc in &mut self.editor.documents {
+                    doc.dirty = false;
+                }
                 self.close_confirmed = true;
+            }
+            PendingAction::CloseTab(idx) => {
+                self.editor.close(idx);
             }
         }
     }
@@ -88,18 +94,35 @@ impl RustIdeApp {
     }
 
     fn request_open_file(&mut self, path: PathBuf) {
-        if self.editor.selected_file.as_ref() == Some(&path) {
+        if self.editor.active_path() == Some(path.as_path()) {
+            return;
+        }
+        if let Some(idx) = self.editor.documents.iter().position(|d| d.path == path) {
+            self.editor.active = Some(idx);
             return;
         }
         self.request_action(PendingAction::OpenFile(path));
     }
 
+    fn request_close_tab(&mut self, idx: usize) {
+        let Some(doc) = self.editor.documents.get(idx) else {
+            return;
+        };
+        if doc.dirty {
+            self.pending_action = Some(PendingAction::CloseTab(idx));
+        } else {
+            self.editor.close(idx);
+        }
+    }
+
     fn open_file_now(&mut self, path: PathBuf) {
+        if let Some(idx) = self.editor.documents.iter().position(|d| d.path == path) {
+            self.editor.active = Some(idx);
+            return;
+        }
         match fs::read_to_string(&path) {
             Ok(content) => {
-                self.editor.text = content;
-                self.editor.selected_file = Some(path);
-                self.editor.dirty = false;
+                self.editor.open_or_activate(path, content);
             }
             Err(err) => {
                 self.push_output(
@@ -111,17 +134,28 @@ impl RustIdeApp {
     }
 
     fn save_file(&mut self) -> bool {
-        let Some(path) = self.editor.selected_file.clone() else {
+        let Some(idx) = self.editor.active else {
             self.push_output(
                 OutputKind::Info,
                 "Nenhum arquivo selecionado para salvar.\n",
             );
             return false;
         };
+        self.save_document(idx)
+    }
 
-        match fs::write(&path, &self.editor.text) {
+    fn save_document(&mut self, idx: usize) -> bool {
+        let Some(doc) = self.editor.documents.get(idx) else {
+            return false;
+        };
+        let path = doc.path.clone();
+        let text = doc.text.clone();
+
+        match fs::write(&path, &text) {
             Ok(()) => {
-                self.editor.dirty = false;
+                if let Some(doc) = self.editor.documents.get_mut(idx) {
+                    doc.dirty = false;
+                }
                 self.push_output(OutputKind::Info, &format!("Salvo: {}\n", path.display()));
                 true
             }
@@ -130,6 +164,23 @@ impl RustIdeApp {
                 false
             }
         }
+    }
+
+    fn save_all_dirty(&mut self) -> bool {
+        let dirty_indices: Vec<usize> = self
+            .editor
+            .documents
+            .iter()
+            .enumerate()
+            .filter_map(|(i, d)| if d.dirty { Some(i) } else { None })
+            .collect();
+        let mut ok = true;
+        for idx in dirty_indices {
+            if !self.save_document(idx) {
+                ok = false;
+            }
+        }
+        ok
     }
 
     fn run_command(&mut self) {
@@ -264,7 +315,7 @@ impl RustIdeApp {
             ui.set_width(420.0);
             ui.heading("Alterações não salvas");
             ui.add_space(8.0);
-            ui.label("O arquivo atual tem alterações não salvas. O que você deseja fazer?");
+            ui.label("Há alterações não salvas. O que você deseja fazer?");
             ui.add_space(12.0);
 
             let mut chosen: Option<&str> = None;
@@ -289,13 +340,28 @@ impl RustIdeApp {
 
         match chosen {
             Some("save") => {
-                if self.save_file() {
+                let saved = match &action {
+                    PendingAction::CloseTab(idx) => self.save_document(*idx),
+                    _ => self.save_all_dirty(),
+                };
+                if saved {
                     self.pending_action = None;
                     self.execute_action(action);
                 }
             }
             Some("discard") => {
-                self.editor.dirty = false;
+                match &action {
+                    PendingAction::CloseTab(idx) => {
+                        if let Some(doc) = self.editor.documents.get_mut(*idx) {
+                            doc.dirty = false;
+                        }
+                    }
+                    _ => {
+                        for doc in &mut self.editor.documents {
+                            doc.dirty = false;
+                        }
+                    }
+                }
                 self.pending_action = None;
                 self.execute_action(action);
             }
@@ -411,7 +477,7 @@ impl eframe::App for RustIdeApp {
             return;
         }
 
-        if ctx.input(|i| i.viewport().close_requested()) && self.editor.dirty {
+        if ctx.input(|i| i.viewport().close_requested()) && self.editor.any_dirty() {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             if self.pending_action.is_none() {
                 self.pending_action = Some(PendingAction::CloseApp);
@@ -506,7 +572,7 @@ impl eframe::App for RustIdeApp {
                 }
 
                 egui::ScrollArea::vertical().show(ui, |ui| {
-                    let selected = self.editor.selected_file.clone();
+                    let selected = self.editor.active_path().map(|p| p.to_path_buf());
                     let mut errors = Vec::new();
                     if let Some(path) =
                         Self::render_file_nodes(ui, &mut self.file_tree, &selected, &mut errors)
@@ -520,19 +586,56 @@ impl eframe::App for RustIdeApp {
             });
 
         egui::CentralPanel::default().show(ui, |ui| {
+            let mut activate: Option<usize> = None;
+            let mut close: Option<usize> = None;
+
+            ui.horizontal_wrapped(|ui| {
+                for (idx, doc) in self.editor.documents.iter().enumerate() {
+                    let name = doc
+                        .path
+                        .file_name()
+                        .map(|n| n.to_string_lossy().to_string())
+                        .unwrap_or_else(|| doc.path.display().to_string());
+                    let label = if doc.dirty { format!("{name} *") } else { name };
+                    let selected = self.editor.active == Some(idx);
+                    if ui.selectable_label(selected, label).clicked() {
+                        activate = Some(idx);
+                    }
+                    if ui.small_button("x").clicked() {
+                        close = Some(idx);
+                    }
+                    ui.separator();
+                }
+            });
+
+            if let Some(idx) = activate {
+                self.editor.active = Some(idx);
+            }
+            if let Some(idx) = close {
+                self.request_close_tab(idx);
+            }
+
             ui.heading(self.editor.title());
             ui.separator();
 
             egui::ScrollArea::both().show(ui, |ui| {
-                let response = ui.add(
-                    egui::TextEdit::multiline(&mut self.editor.text)
-                        .font(egui::TextStyle::Monospace)
-                        .code_editor()
-                        .desired_width(f32::INFINITY)
-                        .desired_rows(30),
-                );
-                if response.changed() && self.editor.selected_file.is_some() {
-                    self.editor.dirty = true;
+                if let Some(idx) = self.editor.active {
+                    if let Some(doc) = self.editor.documents.get_mut(idx) {
+                        let response = ui.add(
+                            egui::TextEdit::multiline(&mut doc.text)
+                                .font(egui::TextStyle::Monospace)
+                                .code_editor()
+                                .desired_width(f32::INFINITY)
+                                .desired_rows(30),
+                        );
+                        if response.changed() {
+                            doc.dirty = true;
+                        }
+                    }
+                } else {
+                    ui.label(
+                        "Nenhum arquivo aberto. Use a árvore à esquerda para abrir um arquivo.",
+                    );
                 }
             });
         });

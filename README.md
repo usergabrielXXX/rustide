@@ -48,12 +48,12 @@ O projeto é um workspace com um único crate: `crates/rustide-ui`.
 |---|---|
 | Compilação (`cargo check`) | ✅ OK |
 | Clippy | ✅ sem avisos |
-| Testes | ✅ 7 testes unitários (app, editor, fs, process) |
+| Testes | ✅ 9 testes unitários (app, editor, fs, process) |
 | Formatação (`cargo fmt --check`) | ✅ OK (sem diferenças) |
 | Versionamento | ✅ git local, branch `main`, sem remote |
 | Binário debug | ✅ atualizado em 02/12/2026 |
 | Tamanho de `target/` | 4,0 GB (cache de build, regenerável) |
-| Código-fonte | 1046 linhas em 5 módulos Rust (`app`, `editor`, `fs`, `process`, `main`) |
+| Código-fonte | 1228 linhas em 5 módulos Rust (`app`, `editor`, `fs`, `process`, `main`) |
 | Documentação | este README + `PROGRESSO.md` |
 
 > O binário `target/debug/rustide-ui` foi recompilado em 02/12/2026 04:16 e reflete o fonte atual.
@@ -100,20 +100,21 @@ rustide/
 
 ### 4.4 Editor
 
-- Abre arquivos de texto UTF-8 ao clicar na lista.
+- Abre arquivos de texto UTF-8 ao clicar na lista ou na árvore.
+- Suporta múltiplas abas: cada arquivo aberto tem seu próprio texto e estado de modificado.
+- Barra de abas com indicador `*` para alterações não salvas e botão `x` para fechar aba.
 - Editor multilinha em fonte monoespaçada (`TextStyle::Monospace` + `code_editor()`).
-- Mostra o caminho completo do arquivo aberto no topo do painel central; arquivos com alterações não salvas exibem `[modificado]`.
+- Mostra o caminho completo do arquivo ativo no topo do painel central; arquivos com alterações não salvas exibem `[modificado]`.
 - Rolagem horizontal e vertical.
-- Sem abas: apenas um arquivo por vez.
 
 ### 4.5 Salvar
 
 - Menu `Arquivo → Salvar`.
-- Grava o conteúdo do editor no arquivo selecionado via `fs::write`.
-- Ao salvar com sucesso, o estado modificado do arquivo é limpo.
+- Grava o conteúdo do documento ativo via `fs::write`.
+- Ao salvar com sucesso, o estado modificado daquele documento é limpo.
 - Mensagens de sucesso/erro vão para o painel de saída.
 - Não há “Salvar como”, nem confirmação de sobrescrita.
-- Ao trocar de arquivo, abrir pasta ou fechar a janela com alterações pendentes, a IDE pede confirmação (`Salvar`, `Descartar`, `Cancelar`).
+- Ao fechar aba suja, abrir pasta ou fechar a janela com alterações pendentes, a IDE pede confirmação (`Salvar`, `Descartar`, `Cancelar`).
 
 ### 4.6 Executar comandos
 
@@ -161,7 +162,6 @@ rustide/
 ### 6.1 Funcionalidades ausentes
 
 - Árvore de diretórios recursiva sem ações de refresh, renomear, excluir ou criar arquivos.
-- Sem abas ou múltiplos arquivos abertos ao mesmo tempo.
 - Sem destaque de sintaxe.
 - Sem LSP (`clangd`), autocomplete, ir para definição ou diagnósticos.
 - Sem DAP/debug (breakpoints, step, variáveis).
@@ -194,7 +194,7 @@ rustide/
 
 ### 6.5 Engenharia e processo
 
-- **Cobertura de testes ainda limitada:** 7 testes unitários; não há testes de UI e integração end-to-end.
+- **Cobertura de testes ainda limitada:** 9 testes unitários; não há testes de UI e integração end-to-end.
 - Sem CI nem hook de pre-commit; `fmt`, Clippy e testes ainda são executados manualmente.
 - Histórico git ainda curto: primeiro commit em 02/12/2026; sem remote por decisão.
 - README e planilha de melhorias precisam ser mantidos sincronizados com o código.
@@ -238,7 +238,7 @@ rustide/
 - [x] Mostrar erros de leitura de pasta/arquivo no painel de saída.
 - [x] Separar `main.rs` em módulos (`app`, `editor`, `fs`, `process`).
 - [x] Primeiros testes unitários adicionais.
-- [ ] Abas para múltiplos arquivos.
+- [x] Abas para múltiplos arquivos abertos.
 
 ### Prioridade 2 — produtividade
 
@@ -300,6 +300,8 @@ O binário de desenvolvimento fica em `target/debug/rustide-ui`.
 | 02/12/2026 | M11 concluído: indicador de arquivo modificado e confirmação ao trocar/abrir pasta/fechar com alterações não salvas. |
 | 02/12/2026 | M12 concluído: limpeza de estado ao abrir outra pasta, incluindo interrupção de processo em execução. |
 | 02/12/2026 | M13 concluído: árvore de diretórios recursiva com expandir/colapsar e carregamento preguiçoso. |
+| 02/12/2026 | M14–M16 concluídos: erros de leitura visíveis, modularização em `app/editor/fs/process` e 7 testes. |
+| 02/12/2026 | M17 concluído: abas para múltiplos arquivos abertos, cada um com estado de modificado. |
 
 ---
 
