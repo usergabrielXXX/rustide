@@ -53,7 +53,7 @@ O projeto é um workspace com um único crate: `crates/rustide-ui`.
 | Versionamento | ✅ git local, branch `main`, sem remote |
 | Binário debug | ✅ atualizado em 02/12/2026 |
 | Tamanho de `target/` | 4,0 GB (cache de build, regenerável) |
-| Código-fonte | 1228 linhas em 5 módulos Rust (`app`, `editor`, `fs`, `process`, `main`) |
+| Código-fonte | 1568 linhas em 5 módulos Rust (`app`, `editor`, `fs`, `process`, `main`) |
 | Documentação | este README + `PROGRESSO.md` |
 
 > O binário `target/debug/rustide-ui` foi recompilado em 02/12/2026 04:16 e reflete o fonte atual.
@@ -113,7 +113,7 @@ rustide/
 - Grava o conteúdo do documento ativo via `fs::write`.
 - Ao salvar com sucesso, o estado modificado daquele documento é limpo.
 - Mensagens de sucesso/erro vão para o painel de saída.
-- Não há “Salvar como”, nem confirmação de sobrescrita.
+- Suporta “Salvar como...”, “Novo arquivo...”, “Renomear...” e “Excluir...” no menu Arquivo (com confirmação onde aplicável).
 - Ao fechar aba suja, abrir pasta ou fechar a janela com alterações pendentes, a IDE pede confirmação (`Salvar`, `Descartar`, `Cancelar`).
 
 ### 4.6 Executar comandos
@@ -166,7 +166,7 @@ rustide/
 - Sem LSP (`clangd`), autocomplete, ir para definição ou diagnósticos.
 - Sem DAP/debug (breakpoints, step, variáveis).
 - Sem busca/substituição no arquivo ou no projeto.
-- Sem “Novo arquivo”, “Novo projeto”, “Salvar como” ou renomear/excluir.
+- Sem “Novo projeto”. (Operações básicas de arquivo já existem: novo, salvar como, renomear, excluir.)
 - Sem modelo de projeto/workspace (build system, targets, configurações).
 - Sem terminal integrado.
 - Sem plugins/extensões.
@@ -244,7 +244,7 @@ rustide/
 
 - [ ] Destacar sintaxe (avaliar soluções para egui e tree-sitter).
 - [ ] Busca/substituição.
-- [ ] “Salvar como”, “Novo arquivo”, renomear/excluir.
+- [x] “Salvar como”, “Novo arquivo”, renomear/excluir.
 - [x] Atalhos de teclado (abrir, salvar, executar, fechar aba).
 - [ ] Persistir última pasta/comandos.
 

@@ -25,6 +25,13 @@ enum PendingAction {
     CloseTab(usize),
 }
 
+#[derive(Clone)]
+enum FileDialogState {
+    NewFile { name: String },
+    Rename { idx: usize, name: String },
+    DeleteConfirm { idx: usize },
+}
+
 #[derive(Default)]
 pub struct RustIdeApp {
     workspace_dir: Option<PathBuf>,
@@ -36,6 +43,7 @@ pub struct RustIdeApp {
     process: Option<RunningProcess>,
     pending_action: Option<PendingAction>,
     close_confirmed: bool,
+    file_dialog: Option<FileDialogState>,
 }
 
 impl RustIdeApp {
@@ -88,6 +96,17 @@ impl RustIdeApp {
         self.file_tree = nodes;
         self.workspace_dir = Some(path);
         self.push_output(OutputKind::Info, "Pasta aberta.\n");
+        for err in errors {
+            self.push_output(OutputKind::Error, &format!("{err}\n"));
+        }
+    }
+
+    fn refresh_file_tree(&mut self) {
+        let Some(dir) = self.workspace_dir.clone() else {
+            return;
+        };
+        let (nodes, errors) = read_dir_nodes(&dir);
+        self.file_tree = nodes;
         for err in errors {
             self.push_output(OutputKind::Error, &format!("{err}\n"));
         }
@@ -181,6 +200,76 @@ impl RustIdeApp {
             }
         }
         ok
+    }
+
+    fn save_file_as(&mut self) {
+        let Some(idx) = self.editor.active else {
+            self.push_output(
+                OutputKind::Info,
+                "Nenhum arquivo selecionado para salvar.\n",
+            );
+            return;
+        };
+        let Some(doc) = self.editor.documents.get(idx) else {
+            return;
+        };
+
+        let mut dialog = rfd::FileDialog::new();
+        if let Some(dir) = &self.workspace_dir {
+            dialog = dialog.set_directory(dir);
+        }
+        if let Some(name) = doc.path.file_name().and_then(|n| n.to_str()) {
+            dialog = dialog.set_file_name(name);
+        }
+
+        let Some(path) = dialog.save_file() else {
+            return;
+        };
+
+        match fs::write(&path, &doc.text) {
+            Ok(()) => {
+                if let Some(doc) = self.editor.documents.get_mut(idx) {
+                    doc.path = path.clone();
+                    doc.dirty = false;
+                }
+                self.push_output(
+                    OutputKind::Info,
+                    &format!("Salvo como: {}\n", path.display()),
+                );
+                self.refresh_file_tree();
+            }
+            Err(err) => {
+                self.push_output(OutputKind::Error, &format!("Erro ao salvar como: {err}\n"))
+            }
+        }
+    }
+
+    fn new_file_dialog(&mut self) {
+        self.file_dialog = Some(FileDialogState::NewFile {
+            name: String::new(),
+        });
+    }
+
+    fn rename_active_dialog(&mut self) {
+        let Some(idx) = self.editor.active else {
+            return;
+        };
+        let Some(doc) = self.editor.documents.get(idx) else {
+            return;
+        };
+        let name = doc
+            .path
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_default();
+        self.file_dialog = Some(FileDialogState::Rename { idx, name });
+    }
+
+    fn delete_active_dialog(&mut self) {
+        let Some(idx) = self.editor.active else {
+            return;
+        };
+        self.file_dialog = Some(FileDialogState::DeleteConfirm { idx });
     }
 
     fn run_command(&mut self) {
@@ -327,6 +416,203 @@ impl RustIdeApp {
         }
         if ctrl_enter {
             self.run_command();
+        }
+    }
+
+    fn show_file_dialog_modal(&mut self, ctx: &egui::Context) {
+        let Some(dialog) = self.file_dialog.clone() else {
+            return;
+        };
+
+        let modal = egui::Modal::new(egui::Id::unique("file_dialog_modal"));
+        let response = modal.show(ctx, |ui| {
+            ui.set_width(420.0);
+            match &dialog {
+                FileDialogState::NewFile { name } => {
+                    ui.heading("Novo arquivo");
+                    ui.add_space(8.0);
+                    let mut name = name.clone();
+                    ui.label("Nome do arquivo:");
+                    ui.text_edit_singleline(&mut name);
+                    ui.add_space(12.0);
+                    let mut action = None;
+                    ui.horizontal(|ui| {
+                        if ui.button("Criar").clicked() {
+                            action = Some(("create", name.clone()));
+                        }
+                        if ui.button("Cancelar").clicked() {
+                            action = Some(("cancel", String::new()));
+                        }
+                    });
+                    (action, Some(name))
+                }
+                FileDialogState::Rename { idx: _, name } => {
+                    ui.heading("Renomear arquivo");
+                    ui.add_space(8.0);
+                    let mut name = name.clone();
+                    ui.label("Novo nome:");
+                    ui.text_edit_singleline(&mut name);
+                    ui.add_space(12.0);
+                    let mut action = None;
+                    ui.horizontal(|ui| {
+                        if ui.button("Renomear").clicked() {
+                            action = Some(("rename", name.clone()));
+                        }
+                        if ui.button("Cancelar").clicked() {
+                            action = Some(("cancel", String::new()));
+                        }
+                    });
+                    (action, Some(name))
+                }
+                FileDialogState::DeleteConfirm { idx } => {
+                    let path = self
+                        .editor
+                        .documents
+                        .get(*idx)
+                        .map(|d| d.path.display().to_string())
+                        .unwrap_or_default();
+                    ui.heading("Excluir arquivo");
+                    ui.add_space(8.0);
+                    ui.label(format!(
+                        "Excluir \"{path}\"? Esta ação não pode ser desfeita."
+                    ));
+                    ui.add_space(12.0);
+                    let mut action = None;
+                    ui.horizontal(|ui| {
+                        if ui.button("Excluir").clicked() {
+                            action = Some(("delete", String::new()));
+                        }
+                        if ui.button("Cancelar").clicked() {
+                            action = Some(("cancel", String::new()));
+                        }
+                    });
+                    (action, None)
+                }
+            }
+        });
+
+        let (action, updated_name) = response.inner;
+        if let Some(name) = updated_name {
+            match &mut self.file_dialog {
+                Some(FileDialogState::NewFile { name: n }) => *n = name,
+                Some(FileDialogState::Rename { name: n, .. }) => *n = name,
+                _ => {}
+            }
+        }
+
+        if let Some((action, name)) = action {
+            match (action, dialog) {
+                ("cancel", _) => self.file_dialog = None,
+                ("create", FileDialogState::NewFile { .. }) => {
+                    self.create_new_file(&name);
+                }
+                ("rename", FileDialogState::Rename { idx, .. }) => {
+                    self.rename_file(idx, &name);
+                }
+                ("delete", FileDialogState::DeleteConfirm { idx }) => {
+                    self.delete_file(idx);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn create_new_file(&mut self, name: &str) {
+        let name = name.trim();
+        if name.is_empty() {
+            self.push_output(OutputKind::Error, "Nome de arquivo vazio.\n");
+            return;
+        }
+        let Some(dir) = self.workspace_dir.clone() else {
+            self.push_output(
+                OutputKind::Error,
+                "Abra uma pasta antes de criar arquivos.\n",
+            );
+            return;
+        };
+        let path = dir.join(name);
+        if path.exists() {
+            self.push_output(
+                OutputKind::Error,
+                &format!("Arquivo já existe: {}\n", path.display()),
+            );
+            return;
+        }
+        match fs::write(&path, "") {
+            Ok(()) => {
+                self.file_dialog = None;
+                self.refresh_file_tree();
+                self.open_file_now(path.clone());
+                self.push_output(
+                    OutputKind::Info,
+                    &format!("Arquivo criado: {}\n", path.display()),
+                );
+            }
+            Err(err) => self.push_output(
+                OutputKind::Error,
+                &format!("Erro ao criar arquivo: {err}\n"),
+            ),
+        }
+    }
+
+    fn rename_file(&mut self, idx: usize, new_name: &str) {
+        let new_name = new_name.trim();
+        if new_name.is_empty() {
+            self.push_output(OutputKind::Error, "Nome de arquivo vazio.\n");
+            return;
+        }
+        let Some(doc) = self.editor.documents.get(idx) else {
+            return;
+        };
+        let old_path = doc.path.clone();
+        let Some(parent) = old_path.parent() else {
+            return;
+        };
+        let new_path = parent.join(new_name);
+        if new_path == old_path {
+            self.file_dialog = None;
+            return;
+        }
+        if new_path.exists() {
+            self.push_output(
+                OutputKind::Error,
+                &format!("Destino já existe: {}\n", new_path.display()),
+            );
+            return;
+        }
+        match fs::rename(&old_path, &new_path) {
+            Ok(()) => {
+                if let Some(doc) = self.editor.documents.get_mut(idx) {
+                    doc.path = new_path.clone();
+                }
+                self.file_dialog = None;
+                self.refresh_file_tree();
+                self.push_output(
+                    OutputKind::Info,
+                    &format!(
+                        "Renomeado: {} -> {}\n",
+                        old_path.display(),
+                        new_path.display()
+                    ),
+                );
+            }
+            Err(err) => self.push_output(OutputKind::Error, &format!("Erro ao renomear: {err}\n")),
+        }
+    }
+
+    fn delete_file(&mut self, idx: usize) {
+        let Some(doc) = self.editor.documents.get(idx) else {
+            return;
+        };
+        let path = doc.path.clone();
+        match fs::remove_file(&path) {
+            Ok(()) => {
+                self.editor.close(idx);
+                self.file_dialog = None;
+                self.refresh_file_tree();
+                self.push_output(OutputKind::Info, &format!("Excluído: {}\n", path.display()));
+            }
+            Err(err) => self.push_output(OutputKind::Error, &format!("Erro ao excluir: {err}\n")),
         }
     }
 
@@ -526,6 +812,24 @@ impl eframe::App for RustIdeApp {
                         self.save_file();
                         ui.close();
                     }
+                    if ui.button("Salvar como...").clicked() {
+                        self.save_file_as();
+                        ui.close();
+                    }
+                    ui.separator();
+                    if ui.button("Novo arquivo...").clicked() {
+                        self.new_file_dialog();
+                        ui.close();
+                    }
+                    if ui.button("Renomear...").clicked() {
+                        self.rename_active_dialog();
+                        ui.close();
+                    }
+                    if ui.button("Excluir...").clicked() {
+                        self.delete_active_dialog();
+                        ui.close();
+                    }
+                    ui.separator();
                     if ui.button("Fechar aba (Ctrl+W)").clicked() {
                         if let Some(idx) = self.editor.active {
                             self.request_close_tab(idx);
@@ -675,6 +979,7 @@ impl eframe::App for RustIdeApp {
             });
         });
 
+        self.show_file_dialog_modal(ui.ctx());
         self.show_pending_action_modal(ui.ctx());
     }
 }

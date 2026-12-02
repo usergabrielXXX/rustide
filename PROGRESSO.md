@@ -1,9 +1,9 @@
 # Progresso — RustIDE
 
 > Arquivo de acompanhamento do desenvolvimento. Atualizado ao final de cada etapa concluída.
-> **Última atualização:** 2026-12-02 10:20
-> **Fase atual:** P2 em andamento — M18 concluído
-> **Próxima ação:** M19 — salvar como, novo arquivo, renomear e excluir.
+> **Última atualização:** 2026-12-02 10:32
+> **Fase atual:** P2 em andamento — M18–M19 concluídos
+> **Próxima ação:** M20 — detectar alteração externa do arquivo antes de salvar.
 
 ---
 
@@ -37,7 +37,7 @@
 ## P2 — Produtividade
 
 - [x] **M18** — Atalhos de teclado (abrir, salvar, executar, fechar aba)
-- [ ] **M19** — Salvar como, novo arquivo, renomear e excluir
+- [x] **M19** — Salvar como, novo arquivo, renomear e excluir
 - [ ] **M20** — Detectar alteração externa do arquivo antes de salvar
 - [ ] **M21** — Busca e substituição no arquivo aberto
 - [ ] **M22** — Busca no projeto
@@ -199,6 +199,14 @@
 - Adicionados atalhos de teclado: `Ctrl+O` (abrir pasta), `Ctrl+S` (salvar), `Ctrl+W` (fechar aba), `Ctrl+Enter` (executar comando).
 - Atalhos são ignorados enquanto há confirmação modal pendente.
 - Menu `Arquivo` exibe as combinações de teclas.
+- Verificação: `cargo fmt --check` OK, `cargo clippy --workspace --all-targets -- -D warnings` OK, `cargo test --workspace` com 9 testes passando.
+
+### 2026-12-02 10:32 — M19 concluído
+
+- Menu `Arquivo`: Salvar como, Novo arquivo, Renomear, Excluir.
+- Salvar como usa diálogo nativo e atualiza o caminho da aba ativa.
+- Novo arquivo/Renomear usam modal com entrada de nome; Excluir pede confirmação.
+- Árvore de arquivos atualizada após operações de filesystem.
 - Verificação: `cargo fmt --check` OK, `cargo clippy --workspace --all-targets -- -D warnings` OK, `cargo test --workspace` com 9 testes passando.
 
 ---
