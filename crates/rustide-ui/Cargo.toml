@@ -6,4 +6,5 @@ license.workspace = true
 
 [dependencies]
 eframe = "0.37.0"
+libc = "0.2"
 rfd = "0.18.0"

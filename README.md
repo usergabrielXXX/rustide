@@ -36,7 +36,7 @@ Construir uma IDE leve para projetos C/C++ (e, se fizer sentido, outras linguage
 | Build | Cargo workspace |
 | Licença | GPL-3.0-or-later |
 | SO de desenvolvimento | Linux Mint 22.3 (base Ubuntu 24.04), x86_64 |
-| Dependências diretas | apenas 2 (`eframe`, `rfd`) |
+| Dependências diretas | 3 (`eframe`, `rfd`, `libc`) |
 
 O projeto é um workspace com um único crate: `crates/rustide-ui`.
 
@@ -48,12 +48,12 @@ O projeto é um workspace com um único crate: `crates/rustide-ui`.
 |---|---|
 | Compilação (`cargo check`) | ✅ OK |
 | Clippy | ✅ sem avisos |
-| Testes | ✅ 2 testes do runner assíncrono |
+| Testes | ✅ 5 testes do runner e da saída |
 | Formatação (`cargo fmt --check`) | ✅ OK (sem diferenças) |
 | Versionamento | ✅ git local, branch `main`, sem remote |
 | Binário debug | ✅ atualizado em 02/12/2026 |
-| Tamanho de `target/` | 3,1 GB (cache de build, regenerável) |
-| Código-fonte | 410 linhas em `main.rs` (≈230 de aplicação + 181 de testes) |
+| Tamanho de `target/` | 4,0 GB (cache de build, regenerável) |
+| Código-fonte | 719 linhas em `main.rs` (595 de aplicação + 124 de testes) |
 | Documentação | este README + `PROGRESSO.md` |
 
 > O binário `target/debug/rustide-ui` foi recompilado em 02/12/2026 04:16 e reflete o fonte atual.
@@ -74,7 +74,7 @@ rustide/
     └── rustide-ui/
         ├── Cargo.toml         # eframe + rfd
         └── src/
-            └── main.rs        # aplicação inteira (410 linhas, incluindo testes)
+            └── main.rs        # aplicação inteira (719 linhas, incluindo testes)
 ```
 
 ### 4.2 Janela e layout
@@ -118,24 +118,28 @@ rustide/
 - O comando roda em **thread separada**: a interface continua responsiva durante builds longos.
 - stdout e stderr são lidos por threads próprias e transmitidos à UI por canal, aparecendo **em tempo real**.
 - O botão `Executar` fica desabilitado enquanto há um comando em execução.
+- O botão `Parar` envia `SIGTERM` ao grupo de processos do comando; se necessário, envia `SIGKILL` após 2 s.
+- Ao final, o painel mostra o código de saída (ou o sinal que encerrou o processo).
 - Se nenhuma pasta estiver aberta, usa o diretório atual do processo.
 
 ### 4.7 Saída
 
 - Painel inferior com histórico acumulado dos comandos.
 - Fonte monoespaçada, rolagem automática para o final.
+- Somente leitura: o texto pode ser selecionado e copiado, mas não editado.
+- Cores por origem: comando em azul, stderr em vermelho, mensagens informativas em cinza.
+- Histórico limitado a 512 KiB / 4096 blocos, com botão `Limpar`.
 - Mostra o comando executado antes da saída.
-- O histórico ainda não tem limite de tamanho nem botão de limpar (M10).
 
 ---
 
 ## 5. Pontos fortes
 
 1. **MVP realmente funcional:** abre pasta, edita, salva e executa comandos.
-2. **Código pequeno e legível:** ≈230 linhas de aplicação em um único arquivo, fácil de entender e refatorar.
+2. **Código legível:** ≈595 linhas de aplicação em um único arquivo, ainda fácil de acompanhar e refatorar.
 3. **Stack moderna:** Rust edition 2024, `eframe`/`egui` 0.37.
-4. **Segurança de memória do Rust:** sem `unsafe`, sem gerenciamento manual de memória.
-5. **Poucas dependências diretas:** apenas `eframe` e `rfd`.
+4. **Segurança de memória do Rust:** sem gerenciamento manual de memória; há apenas um `unsafe` pontual e isolado para enviar sinal ao grupo de processos.
+5. **Poucas dependências diretas:** `eframe`, `rfd` e `libc`.
 6. **Compilação incremental rápida:** `cargo check`/`clippy` terminam em poucos segundos com o cache atual.
 7. **Clippy limpo:** nenhum aviso no estado atual.
 8. **Layout já próximo de uma IDE:** menu, árvore, editor e console separados.
@@ -167,16 +171,13 @@ rustide/
 - **Perda silenciosa de edições:** trocar de arquivo descarta alterações não salvas, sem aviso.
 - Sem indicador de arquivo “modificado” (dirty state).
 - Sem confirmação ao fechar a janela com alterações pendentes.
-- O painel de saída é um `TextEdit` normal, portanto **editável**, em vez de somente leitura.
 - Sem atalhos de teclado próprios (além de Enter no comando).
 - Sem tema claro/escuro configurável, tamanho de fonte ou preferências.
 - Editor do egui ainda é limitado para uso intenso: seleção, IME, acessibilidade e arquivos grandes não têm o mesmo nível de maturidade de editores dedicados.
 
 ### 6.3 Execução de comandos
 
-- **Sem botão “Parar”/cancelar** nem timeout (M07).
-- **Sem código de saída** exibido ao final (M07).
-- stdout e stderr são concatenados no mesmo painel, sem distinção visual (M08).
+- Não há **timeout automático**; o encerramento depende do usuário clicar em `Parar`.
 - Usa `bash -lc`, que carrega o perfil de login do shell; o ambiente pode variar.
 - Não há histórico de comandos nem execução de configurações de build salvas.
 
@@ -186,17 +187,16 @@ rustide/
 - Erros de `read_dir` (permissão, pasta removida) são ignorados silenciosamente.
 - Ao abrir outra pasta, `output`, `editor_text` e `selected_file` não são limpos; o arquivo selecionado pode ficar fora do novo workspace.
 - Não verifica se o arquivo foi alterado externamente antes de salvar.
-- Não limita o crescimento do painel de saída (String cresce indefinidamente).
 - `unwrap_or_else` no diretório atual evita panic, mas o fallback pode confundir o usuário.
 
 ### 6.5 Engenharia e processo
 
-- **Cobertura de testes ainda mínima:** 2 testes do runner assíncrono; não há testes de UI, filesystem ou integração (M16).
+- **Cobertura de testes ainda mínima:** 5 testes do runner e da saída; não há testes de UI, filesystem ou integração (M16).
 - Sem CI nem hook de pre-commit; `fmt`, Clippy e testes ainda são executados manualmente.
 - Histórico git ainda curto: primeiro commit em 02/12/2026; sem remote por decisão.
 - README e planilha de melhorias precisam ser mantidos sincronizados com o código.
 - Todo o código em um único `main.rs`, sem separação em módulos (`app`, `editor`, `process`, `fs`).
-- `target/` ocupa 3,1 GB; é regenerável, mas pesa em backups.
+- `target/` ocupa 4,0 GB; é regenerável, mas pesa em backups.
 - O binário debug tem ~400 MB (esperado no perfil debug).
 
 ### 6.6 Segurança
@@ -208,11 +208,10 @@ rustide/
 
 ## 7. Riscos técnicos
 
-1. **Interface travando em builds longos** é o problema mais visível hoje.
-2. **Perda de alterações não salvas** pode causar frustração real no uso diário.
-3. **egui como editor de código** pode se tornar um limite conforme o projeto crescer; se isso acontecer, avaliar um widget de editor dedicado ou outra stack.
-4. **Código concentrado em um arquivo** tende a dificultar a manutenção depois de adicionar abas, LSP e debug.
-5. **Histórico git ainda inicial:** o valor do versionamento depende de commits regulares.
+1. **Perda de alterações não salvas** pode causar frustração real no uso diário.
+2. **egui como editor de código** pode se tornar um limite conforme o projeto crescer; se isso acontecer, avaliar um widget de editor dedicado ou outra stack.
+3. **Código concentrado em um arquivo** tende a dificultar a manutenção depois de adicionar abas, LSP e debug.
+4. **Histórico git ainda inicial:** o valor do versionamento depende de commits regulares.
 
 ---
 
@@ -229,8 +228,9 @@ rustide/
 
 - [ ] Estado “modificado” por arquivo + confirmação ao trocar/fechar.
 - [x] Execução assíncrona de comandos (thread + canal) e saída em tempo real.
-- [ ] Botão “Parar” e exibição do código de saída.
-- [ ] Painel de saída somente leitura.
+- [x] Botão “Parar” e exibição do código de saída.
+- [x] Distinção visual entre stdout e stderr.
+- [x] Painel de saída somente leitura, com limite de tamanho e botão Limpar.
 - [ ] Árvore de diretórios recursiva com expandir/colapsar.
 - [ ] Abas para múltiplos arquivos.
 
@@ -276,9 +276,9 @@ O binário de desenvolvimento fica em `target/debug/rustide-ui`.
 ### Sobre o `target/`
 
 - `target/` é cache de compilação, não código-fonte.
-- O projeto em si (sem `target/`) ocupa cerca de 152 KB.
-- Para liberar espaço: `cargo clean` (remove ~3,1 GB; o próximo build demora mais).
-- Para backups, copie apenas `crates/`, `Cargo.toml`, `Cargo.lock`, `README.md` e `.gitignore`.
+- O projeto em si (sem `target/` e `.git/`) ocupa cerca de 165 KB.
+- Para liberar espaço: `cargo clean` (remove ~4,0 GB; o próximo build demora mais).
+- Para backups, copie apenas `crates/`, `Cargo.toml`, `Cargo.lock`, `README.md`, `PROGRESSO.md`, `RustIDE_melhorias.xlsx` e `.gitignore`.
 
 ---
 
@@ -290,6 +290,7 @@ O binário de desenvolvimento fica em `target/debug/rustide-ui`.
 | 02/12/2026 | Revisão do estado do projeto; decisão de manter Rust + egui; criação deste README detalhado. |
 | 02/12/2026 | P0 concluído: rustfmt, git local (commit `0179aab`), binário recompilado e `.gitignore` revisado. |
 | 02/12/2026 | M06 concluído: comandos assíncronos em thread separada, stdout/stderr em tempo real e 2 testes do runner. |
+| 02/12/2026 | M07–M10 concluídos: Parar com grupo de processos, código de saída, stderr colorido, painel somente leitura com limite e botão Limpar. |
 
 ---
 

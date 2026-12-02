@@ -1,8 +1,13 @@
 use eframe::egui;
+use std::collections::VecDeque;
 use std::fs;
 use std::io::Read;
+#[cfg(unix)]
+use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::thread;
 use std::time::Duration;
@@ -20,87 +25,195 @@ fn main() -> eframe::Result<()> {
     )
 }
 
+const MAX_OUTPUT_BYTES: usize = 512 * 1024;
+const MAX_OUTPUT_CHUNKS: usize = 4096;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum OutputKind {
+    Command,
+    Stdout,
+    Stderr,
+    Info,
+    Error,
+}
+
+struct OutputChunk {
+    kind: OutputKind,
+    text: String,
+}
+
 #[derive(Default)]
 struct RustIdeApp {
     workspace_dir: Option<PathBuf>,
     files: Vec<PathBuf>,
     selected_file: Option<PathBuf>,
     editor_text: String,
-    output: String,
+    output: VecDeque<OutputChunk>,
+    output_bytes: usize,
     command: String,
     process: Option<RunningProcess>,
 }
 
 #[derive(Debug)]
+struct ProcessExit {
+    code: Option<i32>,
+    signal: Option<i32>,
+    stopped: bool,
+}
+
+#[derive(Debug)]
 enum ProcessEvent {
-    Output(String),
-    Finished(Option<i32>),
+    Output(OutputKind, String),
+    Finished(ProcessExit),
     Failed(String),
 }
 
 struct RunningProcess {
     events: Receiver<ProcessEvent>,
+    pid: Arc<AtomicU32>,
+    stopping: Arc<AtomicBool>,
 }
 
 impl RunningProcess {
     fn spawn(command: String, cwd: PathBuf) -> Self {
         let (sender, events) = mpsc::channel();
+        let pid = Arc::new(AtomicU32::new(0));
+        let stopping = Arc::new(AtomicBool::new(false));
+        let worker_pid = Arc::clone(&pid);
+        let worker_stopping = Arc::clone(&stopping);
 
         thread::spawn(move || {
-            let mut child = match Command::new("bash")
+            let mut command_builder = Command::new("bash");
+            command_builder
                 .arg("-lc")
                 .arg(&command)
                 .current_dir(&cwd)
                 .stdout(Stdio::piped())
-                .stderr(Stdio::piped())
-                .spawn()
-            {
+                .stderr(Stdio::piped());
+
+            // Cria um grupo de processos próprio para que "Parar" atinja também
+            // os processos filhos disparados pelo shell.
+            #[cfg(unix)]
+            command_builder.process_group(0);
+
+            let mut child = match command_builder.spawn() {
                 Ok(child) => child,
                 Err(err) => {
                     let _ = sender.send(ProcessEvent::Failed(err.to_string()));
-                    let _ = sender.send(ProcessEvent::Finished(None));
+                    let _ = sender.send(ProcessEvent::Finished(ProcessExit {
+                        code: None,
+                        signal: None,
+                        stopped: false,
+                    }));
                     return;
                 }
             };
 
-            let readers: Vec<_> = [
-                child
-                    .stdout
-                    .take()
-                    .map(|stdout| Box::new(stdout) as Box<dyn Read + Send>),
-                child
-                    .stderr
-                    .take()
-                    .map(|stderr| Box::new(stderr) as Box<dyn Read + Send>),
-            ]
-            .into_iter()
-            .flatten()
-            .map(|reader| spawn_reader(reader, sender.clone()))
-            .collect();
+            worker_pid.store(child.id(), Ordering::SeqCst);
+            if worker_stopping.load(Ordering::SeqCst) {
+                signal_process_group(child.id(), libc::SIGTERM);
+            }
+
+            let readers: Vec<_> =
+                [
+                    child.stdout.take().map(|stdout| {
+                        (Box::new(stdout) as Box<dyn Read + Send>, OutputKind::Stdout)
+                    }),
+                    child.stderr.take().map(|stderr| {
+                        (Box::new(stderr) as Box<dyn Read + Send>, OutputKind::Stderr)
+                    }),
+                ]
+                .into_iter()
+                .flatten()
+                .map(|(reader, kind)| spawn_reader(reader, sender.clone(), kind))
+                .collect();
 
             let status = child.wait();
+            worker_pid.store(0, Ordering::SeqCst);
             for reader in readers {
                 let _ = reader.join();
             }
 
-            match status {
+            let stopped = worker_stopping.load(Ordering::SeqCst);
+            let exit = match status {
                 Ok(status) => {
-                    let _ = sender.send(ProcessEvent::Finished(status.code()));
+                    #[cfg(unix)]
+                    let signal = {
+                        use std::os::unix::process::ExitStatusExt;
+                        status.signal()
+                    };
+                    #[cfg(not(unix))]
+                    let signal = None;
+
+                    ProcessExit {
+                        code: status.code(),
+                        signal,
+                        stopped,
+                    }
                 }
                 Err(err) => {
                     let _ = sender.send(ProcessEvent::Failed(err.to_string()));
-                    let _ = sender.send(ProcessEvent::Finished(None));
+                    ProcessExit {
+                        code: None,
+                        signal: None,
+                        stopped,
+                    }
                 }
-            }
+            };
+            let _ = sender.send(ProcessEvent::Finished(exit));
         });
 
-        Self { events }
+        Self {
+            events,
+            pid,
+            stopping,
+        }
+    }
+
+    fn stop(&self) {
+        if self.stopping.swap(true, Ordering::SeqCst) {
+            return;
+        }
+
+        let pid = self.pid.load(Ordering::SeqCst);
+        if pid == 0 {
+            return;
+        }
+
+        signal_process_group(pid, libc::SIGTERM);
+
+        // Se o processo ignorar SIGTERM, força o encerramento após uma carência.
+        let pid_shared = Arc::clone(&self.pid);
+        let stopping = Arc::clone(&self.stopping);
+        thread::spawn(move || {
+            thread::sleep(Duration::from_secs(2));
+            if stopping.load(Ordering::SeqCst) && pid_shared.load(Ordering::SeqCst) == pid {
+                signal_process_group(pid, libc::SIGKILL);
+            }
+        });
+    }
+
+    fn is_stopping(&self) -> bool {
+        self.stopping.load(Ordering::SeqCst)
     }
 }
+
+#[cfg(unix)]
+fn signal_process_group(pid: u32, signal: i32) {
+    // PID negativo envia o sinal para todo o grupo de processos.
+    // SAFETY: `kill` apenas entrega um sinal; não acessa memória do processo.
+    unsafe {
+        libc::kill(-(pid as i32), signal);
+    }
+}
+
+#[cfg(not(unix))]
+fn signal_process_group(_pid: u32, _signal: i32) {}
 
 fn spawn_reader(
     mut reader: Box<dyn Read + Send>,
     sender: mpsc::Sender<ProcessEvent>,
+    kind: OutputKind,
 ) -> thread::JoinHandle<()> {
     thread::spawn(move || {
         let mut buffer = [0_u8; 4096];
@@ -109,7 +222,7 @@ fn spawn_reader(
                 Ok(0) | Err(_) => break,
                 Ok(read) => {
                     let text = String::from_utf8_lossy(&buffer[..read]).into_owned();
-                    if sender.send(ProcessEvent::Output(text)).is_err() {
+                    if sender.send(ProcessEvent::Output(kind, text)).is_err() {
                         break;
                     }
                 }
@@ -139,7 +252,7 @@ impl RustIdeApp {
             self.files = files;
         }
         self.workspace_dir = Some(path);
-        self.output.push_str("Pasta aberta.\n");
+        self.push_output(OutputKind::Info, "Pasta aberta.\n");
     }
 
     fn open_file(&mut self, path: PathBuf) {
@@ -149,24 +262,26 @@ impl RustIdeApp {
                 self.selected_file = Some(path);
             }
             Err(err) => {
-                self.output
-                    .push_str(&format!("Erro ao abrir arquivo: {err}\n"));
+                self.push_output(
+                    OutputKind::Error,
+                    &format!("Erro ao abrir arquivo: {err}\n"),
+                );
             }
         }
     }
 
     fn save_file(&mut self) {
         let Some(path) = self.selected_file.clone() else {
-            self.output
-                .push_str("Nenhum arquivo selecionado para salvar.\n");
+            self.push_output(
+                OutputKind::Info,
+                "Nenhum arquivo selecionado para salvar.\n",
+            );
             return;
         };
 
         match fs::write(&path, &self.editor_text) {
-            Ok(()) => self
-                .output
-                .push_str(&format!("Salvo: {}\n", path.display())),
-            Err(err) => self.output.push_str(&format!("Erro ao salvar: {err}\n")),
+            Ok(()) => self.push_output(OutputKind::Info, &format!("Salvo: {}\n", path.display())),
+            Err(err) => self.push_output(OutputKind::Error, &format!("Erro ao salvar: {err}\n")),
         }
     }
 
@@ -185,7 +300,7 @@ impl RustIdeApp {
             .clone()
             .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
 
-        self.output.push_str(&format!("$ {command}\n"));
+        self.push_output(OutputKind::Command, &format!("$ {command}\n"));
         self.process = Some(RunningProcess::spawn(command, cwd));
     }
 
@@ -209,21 +324,142 @@ impl RustIdeApp {
         let mut finished = false;
         for event in events {
             match event {
-                ProcessEvent::Output(text) => self.output.push_str(&text),
-                ProcessEvent::Finished(_code) => finished = true,
+                ProcessEvent::Output(kind, text) => self.push_output(kind, &text),
+                ProcessEvent::Finished(exit) => {
+                    finished = true;
+                    let (kind, message) = if exit.stopped {
+                        (
+                            OutputKind::Info,
+                            "[processo interrompido pelo usuário]".to_string(),
+                        )
+                    } else if let Some(code) = exit.code {
+                        (
+                            if code == 0 {
+                                OutputKind::Info
+                            } else {
+                                OutputKind::Error
+                            },
+                            format!("[processo finalizado com código {code}]"),
+                        )
+                    } else if let Some(signal) = exit.signal {
+                        (
+                            OutputKind::Error,
+                            format!("[processo finalizado por sinal {signal}]"),
+                        )
+                    } else {
+                        (OutputKind::Info, "[processo finalizado]".to_string())
+                    };
+                    self.push_status_message(kind, &message);
+                }
                 ProcessEvent::Failed(message) => {
-                    self.output
-                        .push_str(&format!("Falha ao executar comando: {message}\n"));
+                    self.push_status_message(
+                        OutputKind::Error,
+                        &format!("Falha ao executar comando: {message}"),
+                    );
                 }
             }
         }
 
+        if disconnected && !finished {
+            self.push_status_message(OutputKind::Error, "Processo encerrado sem código de saída.");
+        }
+
         if finished || disconnected {
-            if !self.output.ends_with('\n') {
-                self.output.push('\n');
-            }
+            self.ensure_output_newline();
             self.process = None;
         }
+    }
+
+    fn push_output(&mut self, kind: OutputKind, text: &str) {
+        if text.is_empty() {
+            return;
+        }
+
+        if let Some(last) = self.output.back_mut()
+            && last.kind == kind
+        {
+            last.text.push_str(text);
+            self.output_bytes += text.len();
+            self.trim_output();
+            return;
+        }
+
+        self.output.push_back(OutputChunk {
+            kind,
+            text: text.to_owned(),
+        });
+        self.output_bytes += text.len();
+        self.trim_output();
+    }
+
+    fn push_status_message(&mut self, kind: OutputKind, message: &str) {
+        self.ensure_output_newline();
+        self.push_output(kind, message);
+        self.ensure_output_newline();
+    }
+
+    fn ensure_output_newline(&mut self) {
+        if let Some(last) = self.output.back_mut()
+            && !last.text.ends_with('\n')
+        {
+            last.text.push('\n');
+            self.output_bytes += 1;
+        }
+    }
+
+    fn trim_output(&mut self) {
+        while (self.output_bytes > MAX_OUTPUT_BYTES || self.output.len() > MAX_OUTPUT_CHUNKS)
+            && self.output.len() > 1
+        {
+            if let Some(removed) = self.output.pop_front() {
+                self.output_bytes = self.output_bytes.saturating_sub(removed.text.len());
+            }
+        }
+
+        if self.output_bytes > MAX_OUTPUT_BYTES
+            && let Some(last) = self.output.back_mut()
+        {
+            let mut excess = self.output_bytes - MAX_OUTPUT_BYTES;
+            while excess < last.text.len() && !last.text.is_char_boundary(excess) {
+                excess += 1;
+            }
+            if excess >= last.text.len() {
+                last.text.clear();
+                self.output_bytes = 0;
+            } else {
+                last.text.drain(..excess);
+                self.output_bytes -= excess;
+            }
+        }
+    }
+
+    fn clear_output(&mut self) {
+        self.output.clear();
+        self.output_bytes = 0;
+    }
+
+    fn output_job(&self, ui: &egui::Ui) -> egui::text::LayoutJob {
+        let font = egui::TextStyle::Monospace.resolve(ui.style());
+        let visuals = ui.visuals();
+        let mut job = egui::text::LayoutJob::default();
+        job.wrap.max_width = f32::INFINITY;
+
+        for chunk in &self.output {
+            let color = match chunk.kind {
+                OutputKind::Command => egui::Color32::from_rgb(130, 170, 255),
+                OutputKind::Stdout => visuals.text_color(),
+                OutputKind::Stderr => egui::Color32::from_rgb(255, 120, 120),
+                OutputKind::Info => visuals.weak_text_color(),
+                OutputKind::Error => visuals.error_fg_color,
+            };
+            job.append(
+                &chunk.text,
+                0.0,
+                egui::TextFormat::simple(font.clone(), color),
+            );
+        }
+
+        job
     }
 }
 
@@ -259,7 +495,12 @@ impl eframe::App for RustIdeApp {
             .resizable(true)
             .default_size(180.0)
             .show(ui, |ui| {
-                ui.heading("Saída");
+                ui.horizontal(|ui| {
+                    ui.heading("Saída");
+                    if ui.button("Limpar").clicked() {
+                        self.clear_output();
+                    }
+                });
                 ui.horizontal(|ui| {
                     ui.label("Comando:");
                     let run = ui
@@ -279,22 +520,28 @@ impl eframe::App for RustIdeApp {
                     {
                         self.run_command();
                     }
-                    if running {
+                    if let Some(process) = &self.process {
+                        let stopping = process.is_stopping();
+                        if ui
+                            .add_enabled(!stopping, egui::Button::new("Parar"))
+                            .clicked()
+                        {
+                            process.stop();
+                        }
                         ui.spinner();
-                        ui.label("Executando...");
+                        ui.label(if stopping {
+                            "Parando..."
+                        } else {
+                            "Executando..."
+                        });
                     }
                 });
 
-                egui::ScrollArea::vertical()
+                let job = self.output_job(ui);
+                egui::ScrollArea::both()
                     .stick_to_bottom(true)
                     .show(ui, |ui| {
-                        ui.add(
-                            egui::TextEdit::multiline(&mut self.output)
-                                .font(egui::TextStyle::Monospace)
-                                .desired_rows(8)
-                                .lock_focus(true)
-                                .desired_width(f32::INFINITY),
-                        );
+                        ui.add(egui::Label::new(job).selectable(true).extend());
                     });
             });
 
@@ -356,15 +603,15 @@ mod tests {
     fn collect_until_finished(
         events: Receiver<ProcessEvent>,
         timeout: Duration,
-    ) -> (String, Option<i32>) {
+    ) -> (String, ProcessExit) {
         let deadline = Instant::now() + timeout;
         let mut output = String::new();
 
         loop {
             let remaining = deadline.saturating_duration_since(Instant::now());
             match events.recv_timeout(remaining) {
-                Ok(ProcessEvent::Output(text)) => output.push_str(&text),
-                Ok(ProcessEvent::Finished(code)) => return (output, code),
+                Ok(ProcessEvent::Output(_, text)) => output.push_str(&text),
+                Ok(ProcessEvent::Finished(exit)) => return (output, exit),
                 Ok(ProcessEvent::Failed(message)) => panic!("falha inesperada: {message}"),
                 Err(RecvTimeoutError::Timeout) => panic!("tempo esgotado ao esperar o processo"),
                 Err(RecvTimeoutError::Disconnected) => {
@@ -381,10 +628,11 @@ mod tests {
             std::env::temp_dir(),
         );
 
-        let (output, code) = collect_until_finished(process.events, Duration::from_secs(10));
+        let (output, exit) = collect_until_finished(process.events, Duration::from_secs(10));
 
         assert_eq!(output, "primeira\nsegunda\n");
-        assert_eq!(code, Some(7));
+        assert_eq!(exit.code, Some(7));
+        assert!(!exit.stopped);
     }
 
     #[test]
@@ -399,12 +647,74 @@ mod tests {
             .recv_timeout(Duration::from_secs(5))
             .expect("primeiro evento não chegou");
         assert!(
-            matches!(first, ProcessEvent::Output(ref text) if text.contains("inicio")),
+            matches!(first, ProcessEvent::Output(_, ref text) if text.contains("inicio")),
             "esperava saída inicial, veio {first:?}"
         );
 
-        let (rest, code) = collect_until_finished(process.events, Duration::from_secs(10));
+        let (rest, exit) = collect_until_finished(process.events, Duration::from_secs(10));
         assert!(rest.contains("fim"));
-        assert_eq!(code, Some(0));
+        assert_eq!(exit.code, Some(0));
+        assert!(!exit.stopped);
+    }
+
+    #[test]
+    fn stop_terminates_process_group() {
+        let process = RunningProcess::spawn("sleep 30".to_string(), std::env::temp_dir());
+
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while process.pid.load(Ordering::SeqCst) == 0 && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert_ne!(
+            process.pid.load(Ordering::SeqCst),
+            0,
+            "PID não foi registrado"
+        );
+
+        process.stop();
+        let (_, exit) = collect_until_finished(process.events, Duration::from_secs(10));
+
+        assert!(exit.stopped);
+        assert!(exit.code.is_none());
+    }
+
+    #[test]
+    fn marks_stderr_separately() {
+        let process = RunningProcess::spawn(
+            "printf 'saida\\n'; printf 'erro\\n' >&2".to_string(),
+            std::env::temp_dir(),
+        );
+
+        let mut stdout = String::new();
+        let mut stderr = String::new();
+        let deadline = Instant::now() + Duration::from_secs(10);
+
+        loop {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            match process.events.recv_timeout(remaining) {
+                Ok(ProcessEvent::Output(OutputKind::Stdout, text)) => stdout.push_str(&text),
+                Ok(ProcessEvent::Output(OutputKind::Stderr, text)) => stderr.push_str(&text),
+                Ok(ProcessEvent::Output(_, _)) => unreachable!(),
+                Ok(ProcessEvent::Finished(_)) => break,
+                Ok(ProcessEvent::Failed(message)) => panic!("falha inesperada: {message}"),
+                Err(RecvTimeoutError::Timeout) => panic!("tempo esgotado"),
+                Err(RecvTimeoutError::Disconnected) => panic!("canal desconectado"),
+            }
+        }
+
+        assert_eq!(stdout, "saida\n");
+        assert_eq!(stderr, "erro\n");
+    }
+
+    #[test]
+    fn limits_output_growth() {
+        let mut app = RustIdeApp::default();
+
+        for _ in 0..(MAX_OUTPUT_BYTES / 1024 + 10) {
+            app.push_output(OutputKind::Stdout, &"x".repeat(1024));
+        }
+
+        assert!(app.output_bytes <= MAX_OUTPUT_BYTES);
+        assert!(app.output.len() <= MAX_OUTPUT_CHUNKS);
     }
 }

@@ -1,9 +1,9 @@
 # Progresso — RustIDE
 
 > Arquivo de acompanhamento do desenvolvimento. Atualizado ao final de cada etapa concluída.
-> **Última atualização:** 2026-12-02 08:54
-> **Fase atual:** P1 em andamento — M06 concluído
-> **Próxima ação:** M07 — botão Parar e exibição do código de saída.
+> **Última atualização:** 2026-12-02 09:03
+> **Fase atual:** P1 em andamento — M06 a M10 concluídos
+> **Próxima ação:** M11 — indicador de arquivo modificado e confirmação ao trocar/fechar.
 
 ---
 
@@ -20,10 +20,10 @@
 ## P1 — Usabilidade básica
 
 - [x] **M06** — Executar comandos em thread separada com saída em tempo real
-- [ ] **M07** — Botão Parar e exibição do código de saída
-- [ ] **M08** — Distinguir stderr de stdout na saída
-- [ ] **M09** — Tornar o painel de saída somente leitura
-- [ ] **M10** — Limitar o crescimento da saída e adicionar botão Limpar
+- [x] **M07** — Botão Parar e exibição do código de saída
+- [x] **M08** — Distinguir stderr de stdout na saída
+- [x] **M09** — Tornar o painel de saída somente leitura
+- [x] **M10** — Limitar o crescimento da saída e adicionar botão Limpar
 - [ ] **M11** — Indicador de arquivo modificado e confirmação ao trocar/fechar
 - [ ] **M12** — Limpar o estado ao abrir outra pasta
 - [ ] **M13** — Árvore de diretórios recursiva com expandir/colapsar
@@ -99,6 +99,26 @@
 - Adicionados 2 testes: streaming antes do término e propagação do código de saída.
 - Verificação: `cargo fmt --check` OK, `cargo clippy --workspace --all-targets -- -D warnings` OK, `cargo test --workspace` com 2 testes passando.
 
+### 2026-12-02 08:58 — M07 concluído
+
+- `RunningProcess` passou a guardar PID e estado de parada (`AtomicU32` / `AtomicBool`).
+- O comando é iniciado em um grupo de processos próprio (`process_group(0)`); `Parar` envia `SIGTERM` ao grupo e, após 2 s, `SIGKILL` se necessário.
+- `ProcessEvent::Finished` agora carrega `ProcessExit { code, signal, stopped }`.
+- A UI mostra o botão `Parar`, o estado `Parando...` e uma linha final com o código de saída (ou sinal/interrupção).
+- Nova dependência direta: `libc` (já presente de forma transitiva no `Cargo.lock`).
+- Adicionado teste `stop_terminates_process_group`.
+
+### 2026-12-02 09:03 — M08, M09 e M10 concluídos
+
+- Saída migrada de `String` para `VecDeque<OutputChunk>`, com tipo (`Command`, `Stdout`, `Stderr`, `Info`, `Error`).
+- stdout e stderr mantêm o tipo até a renderização; stderr aparece em vermelho, comando em azul e mensagens informativas em cinza.
+- Painel de saída virou um `Label` com `LayoutJob`: somente leitura, com seleção e cópia de texto.
+- Limite de 512 KiB e 4096 blocos; blocos antigos são descartados e o último bloco é truncado em fronteira UTF-8.
+- Botão `Limpar` adicionado ao painel.
+- Adicionados testes `marks_stderr_separately` e `limits_output_growth`.
+- Verificação: `cargo fmt --check` OK, `cargo clippy --workspace --all-targets -- -D warnings` OK, `cargo test --workspace` com 5 testes passando.
+- Binário debug recompilado e aberto por 6 s sem panic (fechado pelo timeout).
+
 ---
 
 ## Decisões
@@ -109,12 +129,12 @@
 
 ---
 
-## Próximos passos (depois do P0)
+## Próximos passos (P1)
 
-1. M06 — execução de comandos em thread separada com saída em tempo real.
-2. M09/M10 — saída somente leitura e botão Limpar.
-3. M11/M12 — dirty state e limpeza ao trocar de pasta.
-4. M13/M15/M16 — árvore recursiva, modularização e primeiros testes.
+1. M11/M12 — dirty state, confirmação ao descartar e limpeza ao trocar de pasta.
+2. M13/M14 — árvore recursiva e erros de leitura visíveis.
+3. M15/M16 — modularização e ampliação dos testes.
+4. M17 — abas para múltiplos arquivos.
 
 ---
 
