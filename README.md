@@ -48,12 +48,12 @@ O projeto é um workspace com um único crate: `crates/rustide-ui`.
 |---|---|
 | Compilação (`cargo check`) | ✅ OK |
 | Clippy | ✅ sem avisos |
-| Testes | ✅ 5 testes do runner e da saída |
+| Testes | ✅ 7 testes unitários (app, editor, fs, process) |
 | Formatação (`cargo fmt --check`) | ✅ OK (sem diferenças) |
 | Versionamento | ✅ git local, branch `main`, sem remote |
 | Binário debug | ✅ atualizado em 02/12/2026 |
 | Tamanho de `target/` | 4,0 GB (cache de build, regenerável) |
-| Código-fonte | 987 linhas em 5 módulos Rust (`app`, `editor`, `fs`, `process`, `main`) |
+| Código-fonte | 1046 linhas em 5 módulos Rust (`app`, `editor`, `fs`, `process`, `main`) |
 | Documentação | este README + `PROGRESSO.md` |
 
 > O binário `target/debug/rustide-ui` foi recompilado em 02/12/2026 04:16 e reflete o fonte atual.
@@ -194,7 +194,7 @@ rustide/
 
 ### 6.5 Engenharia e processo
 
-- **Cobertura de testes ainda mínima:** 5 testes do runner e da saída; não há testes de UI, filesystem ou integração (M16).
+- **Cobertura de testes ainda limitada:** 7 testes unitários; não há testes de UI e integração end-to-end.
 - Sem CI nem hook de pre-commit; `fmt`, Clippy e testes ainda são executados manualmente.
 - Histórico git ainda curto: primeiro commit em 02/12/2026; sem remote por decisão.
 - README e planilha de melhorias precisam ser mantidos sincronizados com o código.
@@ -237,7 +237,7 @@ rustide/
 - [x] Árvore de diretórios recursiva com expandir/colapsar.
 - [x] Mostrar erros de leitura de pasta/arquivo no painel de saída.
 - [x] Separar `main.rs` em módulos (`app`, `editor`, `fs`, `process`).
-- [ ] Primeiros testes unitários adicionais.
+- [x] Primeiros testes unitários adicionais.
 - [ ] Abas para múltiplos arquivos.
 
 ### Prioridade 2 — produtividade

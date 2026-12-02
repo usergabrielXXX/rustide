@@ -49,3 +49,42 @@ pub fn read_dir_nodes(path: &Path) -> (Vec<FileNode>, Vec<String>) {
     });
     (nodes, errors)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    fn temp_dir(name: &str) -> PathBuf {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("rustide-test-{name}-{nanos}"));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn read_dir_nodes_sorts_dirs_first_and_reports_missing_dir() {
+        let dir = temp_dir("read");
+        std::fs::write(dir.join("b.txt"), "b").unwrap();
+        std::fs::write(dir.join("a.txt"), "a").unwrap();
+        std::fs::create_dir(dir.join("zdir")).unwrap();
+        std::fs::create_dir(dir.join("Adir")).unwrap();
+
+        let (nodes, errors) = read_dir_nodes(&dir);
+        assert!(errors.is_empty());
+        let names: Vec<_> = nodes.iter().map(|n| n.name.as_str()).collect();
+        assert_eq!(names, vec!["Adir", "zdir", "a.txt", "b.txt"]);
+        assert!(nodes[0].is_dir);
+        assert!(!nodes[2].is_dir);
+
+        let missing = dir.join("missing");
+        let (nodes, errors) = read_dir_nodes(&missing);
+        assert!(nodes.is_empty());
+        assert_eq!(errors.len(), 1);
+
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
