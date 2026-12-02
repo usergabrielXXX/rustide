@@ -1,9 +1,9 @@
 # Progresso — RustIDE
 
 > Arquivo de acompanhamento do desenvolvimento. Atualizado ao final de cada etapa concluída.
-> **Última atualização:** 2026-12-02 09:42
-> **Fase atual:** P1 em andamento — M06 a M14 concluídos
-> **Próxima ação:** M15 — separar `main.rs` em módulos.
+> **Última atualização:** 2026-12-02 09:52
+> **Fase atual:** P1 em andamento — M06 a M15 concluídos
+> **Próxima ação:** M16 — primeiros testes unitários.
 
 ---
 
@@ -28,7 +28,7 @@
 - [x] **M12** — Limpar o estado ao abrir outra pasta
 - [x] **M13** — Árvore de diretórios recursiva com expandir/colapsar
 - [x] **M14** — Mostrar erros de `read_dir` e de leitura de arquivo
-- [ ] **M15** — Separar `main.rs` em módulos
+- [x] **M15** — Separar `main.rs` em módulos
 - [ ] **M16** — Primeiros testes unitários
 - [ ] **M17** — Abas para múltiplos arquivos abertos
 
@@ -151,6 +151,16 @@
 - Erros de abertura de arquivo já eram exibidos; comportamento mantido.
 - Verificação: `cargo fmt --check` OK, `cargo clippy --workspace --all-targets -- -D warnings` OK, `cargo test --workspace` com 5 testes passando.
 
+### 2026-12-02 09:52 — M15 concluído
+
+- `main.rs` separado em módulos: `app`, `editor`, `fs`, `process`.
+- `process.rs`: execução assíncrona, stop por grupo de processos, eventos e testes do runner.
+- `fs.rs`: `FileNode` e leitura recursiva/preguiçosa de diretórios com erros.
+- `editor.rs`: estado do editor (arquivo selecionado, texto, dirty, título).
+- `app.rs`: estado da aplicação, saída, UI e integração dos módulos.
+- Teste `limits_output_growth` preservado em `app::tests`.
+- Verificação: `cargo fmt --check` OK, `cargo clippy --workspace --all-targets -- -D warnings` OK, `cargo test --workspace` com 5 testes passando.
+
 ---
 
 ## Decisões
@@ -163,10 +173,8 @@
 
 ## Próximos passos (P1)
 
-1. M11/M12 — dirty state, confirmação ao descartar e limpeza ao trocar de pasta.
-2. M13/M14 — árvore recursiva e erros de leitura visíveis.
-3. M15/M16 — modularização e ampliação dos testes.
-4. M17 — abas para múltiplos arquivos.
+1. M16 — ampliar testes unitários (filesystem/app/output).
+2. M17 — abas para múltiplos arquivos abertos.
 
 ---
 

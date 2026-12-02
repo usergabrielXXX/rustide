@@ -53,7 +53,7 @@ O projeto é um workspace com um único crate: `crates/rustide-ui`.
 | Versionamento | ✅ git local, branch `main`, sem remote |
 | Binário debug | ✅ atualizado em 02/12/2026 |
 | Tamanho de `target/` | 4,0 GB (cache de build, regenerável) |
-| Código-fonte | 932 linhas em `main.rs` (808 de aplicação + 124 de testes) |
+| Código-fonte | 987 linhas em 5 módulos Rust (`app`, `editor`, `fs`, `process`, `main`) |
 | Documentação | este README + `PROGRESSO.md` |
 
 > O binário `target/debug/rustide-ui` foi recompilado em 02/12/2026 04:16 e reflete o fonte atual.
@@ -72,9 +72,13 @@ rustide/
 ├── README.md
 └── crates/
     └── rustide-ui/
-        ├── Cargo.toml         # eframe + rfd
+        ├── Cargo.toml         # eframe + rfd + libc
         └── src/
-            └── main.rs        # aplicação inteira (932 linhas, incluindo testes)
+            ├── main.rs        # entrada da aplicação
+            ├── app.rs         # estado, saída e UI
+            ├── editor.rs      # estado do editor
+            ├── fs.rs          # árvore de arquivos
+            └── process.rs     # execução assíncrona de comandos
 ```
 
 ### 4.2 Janela e layout
@@ -138,7 +142,7 @@ rustide/
 ## 5. Pontos fortes
 
 1. **MVP realmente funcional:** abre pasta, edita, salva e executa comandos.
-2. **Código legível:** ≈808 linhas de aplicação em um único arquivo, ainda fácil de acompanhar e refatorar.
+2. **Código modularizado:** aplicação separada em `app`, `editor`, `fs` e `process`, facilitando manutenção e testes.
 3. **Stack moderna:** Rust edition 2024, `eframe`/`egui` 0.37.
 4. **Segurança de memória do Rust:** sem gerenciamento manual de memória; há apenas um `unsafe` pontual e isolado para enviar sinal ao grupo de processos.
 5. **Poucas dependências diretas:** `eframe`, `rfd` e `libc`.
@@ -194,7 +198,7 @@ rustide/
 - Sem CI nem hook de pre-commit; `fmt`, Clippy e testes ainda são executados manualmente.
 - Histórico git ainda curto: primeiro commit em 02/12/2026; sem remote por decisão.
 - README e planilha de melhorias precisam ser mantidos sincronizados com o código.
-- Todo o código em um único `main.rs`, sem separação em módulos (`app`, `editor`, `process`, `fs`).
+- Ainda falta ampliar cobertura de testes para filesystem/UI e cenários de integração.
 - `target/` ocupa 4,0 GB; é regenerável, mas pesa em backups.
 - O binário debug tem ~400 MB (esperado no perfil debug).
 
@@ -232,6 +236,8 @@ rustide/
 - [x] Limpar estado ao abrir outra pasta.
 - [x] Árvore de diretórios recursiva com expandir/colapsar.
 - [x] Mostrar erros de leitura de pasta/arquivo no painel de saída.
+- [x] Separar `main.rs` em módulos (`app`, `editor`, `fs`, `process`).
+- [ ] Primeiros testes unitários adicionais.
 - [ ] Abas para múltiplos arquivos.
 
 ### Prioridade 2 — produtividade
