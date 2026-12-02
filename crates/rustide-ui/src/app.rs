@@ -42,6 +42,22 @@ struct FindBarState {
     status: String,
 }
 
+#[derive(Clone, Debug)]
+struct ProjectSearchResult {
+    path: PathBuf,
+    line: usize,
+    column: usize,
+    text: String,
+}
+
+#[derive(Default)]
+struct ProjectSearchState {
+    open: bool,
+    query: String,
+    results: Vec<ProjectSearchResult>,
+    status: String,
+}
+
 #[derive(Default)]
 pub struct RustIdeApp {
     workspace_dir: Option<PathBuf>,
@@ -55,6 +71,8 @@ pub struct RustIdeApp {
     close_confirmed: bool,
     file_dialog: Option<FileDialogState>,
     find: FindBarState,
+    project_search: ProjectSearchState,
+    pending_jump: Option<(PathBuf, usize, usize)>,
 }
 
 impl RustIdeApp {
@@ -434,14 +452,15 @@ impl RustIdeApp {
     }
 
     fn handle_shortcuts(&mut self, ctx: &egui::Context) {
-        let (ctrl_o, ctrl_s, ctrl_w, ctrl_enter, ctrl_f) = ctx.input(|i| {
+        let (ctrl_o, ctrl_s, ctrl_w, ctrl_enter, ctrl_f, ctrl_shift_f) = ctx.input(|i| {
             let ctrl = i.modifiers.ctrl || i.modifiers.command;
             (
                 ctrl && i.key_pressed(egui::Key::O),
                 ctrl && i.key_pressed(egui::Key::S),
                 ctrl && i.key_pressed(egui::Key::W),
                 ctrl && i.key_pressed(egui::Key::Enter),
-                ctrl && i.key_pressed(egui::Key::F),
+                ctrl && !i.modifiers.shift && i.key_pressed(egui::Key::F),
+                ctrl && i.modifiers.shift && i.key_pressed(egui::Key::F),
             )
         });
 
@@ -460,6 +479,26 @@ impl RustIdeApp {
         if ctrl_f {
             self.find.open = true;
         }
+        if ctrl_shift_f {
+            self.project_search.open = true;
+        }
+    }
+
+    fn line_col_to_char_index(text: &str, line: usize, column: usize) -> usize {
+        let mut current_line = 1usize;
+        let mut current_col = 1usize;
+        for (i, ch) in text.chars().enumerate() {
+            if current_line == line && current_col == column {
+                return i;
+            }
+            if ch == '\n' {
+                current_line += 1;
+                current_col = 1;
+            } else {
+                current_col += 1;
+            }
+        }
+        text.chars().count()
     }
 
     fn compute_find_matches(text: &str, query: &str, case_sensitive: bool) -> Vec<(usize, usize)> {
@@ -496,6 +535,131 @@ impl RustIdeApp {
             }
         }
         matches
+    }
+
+    fn collect_search_files(dir: &PathBuf, out: &mut Vec<PathBuf>) {
+        let Ok(entries) = fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let name = path
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_default();
+            if name == ".git" || name == "target" {
+                continue;
+            }
+            if path.is_dir() {
+                Self::collect_search_files(&path, out);
+            } else if path.is_file() {
+                out.push(path);
+            }
+        }
+    }
+
+    fn run_project_search(&mut self) {
+        let query = self.project_search.query.trim().to_string();
+        self.project_search.results.clear();
+        if query.is_empty() {
+            self.project_search.status = "Digite um termo para buscar.".to_string();
+            return;
+        }
+        let Some(dir) = self.workspace_dir.clone() else {
+            self.project_search.status = "Abra uma pasta primeiro.".to_string();
+            return;
+        };
+
+        let mut files = Vec::new();
+        Self::collect_search_files(&dir, &mut files);
+        let query_lower = query.to_lowercase();
+        let mut results = Vec::new();
+
+        'outer: for path in files {
+            let Ok(content) = fs::read_to_string(&path) else {
+                continue;
+            };
+            for (line_idx, line) in content.lines().enumerate() {
+                let line_lower = line.to_lowercase();
+                if let Some(byte_col) = line_lower.find(&query_lower) {
+                    let column = line[..byte_col].chars().count() + 1;
+                    let text = line.trim();
+                    let text = if text.len() > 160 {
+                        let mut end = 160;
+                        while end > 0 && !text.is_char_boundary(end) {
+                            end -= 1;
+                        }
+                        format!("{}...", &text[..end])
+                    } else {
+                        text.to_string()
+                    };
+                    results.push(ProjectSearchResult {
+                        path: path.clone(),
+                        line: line_idx + 1,
+                        column,
+                        text,
+                    });
+                    if results.len() >= 500 {
+                        break 'outer;
+                    }
+                }
+            }
+        }
+
+        self.project_search.status = format!("{} resultado(s)", results.len());
+        self.project_search.results = results;
+    }
+
+    fn show_project_search_window(&mut self, ctx: &egui::Context) {
+        if !self.project_search.open {
+            return;
+        }
+        let mut open = self.project_search.open;
+        let mut run_search = false;
+        let mut jump: Option<(PathBuf, usize, usize)> = None;
+
+        egui::Window::new("Buscar no projeto")
+            .open(&mut open)
+            .default_size([700.0, 300.0])
+            .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label("Buscar:");
+                    let response = ui.add(
+                        egui::TextEdit::singleline(&mut self.project_search.query)
+                            .desired_width(300.0),
+                    );
+                    if ui.button("Buscar").clicked()
+                        || (response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)))
+                    {
+                        run_search = true;
+                    }
+                });
+                ui.label(&self.project_search.status);
+                ui.separator();
+                egui::ScrollArea::vertical().show(ui, |ui| {
+                    for result in &self.project_search.results {
+                        let label = format!(
+                            "{}:{}:{}: {}",
+                            result.path.display(),
+                            result.line,
+                            result.column,
+                            result.text
+                        );
+                        if ui.selectable_label(false, label).clicked() {
+                            jump = Some((result.path.clone(), result.line, result.column));
+                        }
+                    }
+                });
+            });
+
+        self.project_search.open = open;
+        if run_search {
+            self.run_project_search();
+        }
+        if let Some((path, line, column)) = jump {
+            self.pending_jump = Some((path.clone(), line, column));
+            self.request_open_file(path);
+        }
     }
 
     fn show_file_dialog_modal(&mut self, ctx: &egui::Context) {
@@ -979,6 +1143,17 @@ impl eframe::App for RustIdeApp {
                     }
                 });
 
+                ui.menu_button("Buscar", |ui| {
+                    if ui.button("Buscar no arquivo (Ctrl+F)").clicked() {
+                        self.find.open = true;
+                        ui.close();
+                    }
+                    if ui.button("Buscar no projeto (Ctrl+Shift+F)").clicked() {
+                        self.project_search.open = true;
+                        ui.close();
+                    }
+                });
+
                 ui.menu_button("Ajuda", |ui| {
                     ui.label("RustIDE - protótipo inicial");
                 });
@@ -1130,6 +1305,18 @@ impl eframe::App for RustIdeApp {
 
             egui::ScrollArea::both().show(ui, |ui| {
                 if let Some(idx) = self.editor.active {
+                    let pending_jump = self.pending_jump.take();
+                    let jump_here = pending_jump.as_ref().and_then(|(p, line, col)| {
+                        if self.editor.documents.get(idx).is_some_and(|d| &d.path == p) {
+                            Some((*line, *col))
+                        } else {
+                            None
+                        }
+                    });
+                    if pending_jump.is_some() && jump_here.is_none() {
+                        self.pending_jump = pending_jump;
+                    }
+
                     if let Some(doc) = self.editor.documents.get_mut(idx) {
                         let editor_id = egui::Id::unique(("editor_text", idx));
                         let mut output = egui::TextEdit::multiline(&mut doc.text)
@@ -1141,6 +1328,16 @@ impl eframe::App for RustIdeApp {
                             .show(ui);
                         if output.response.changed() {
                             doc.dirty = true;
+                        }
+
+                        if let Some((line, col)) = jump_here {
+                            let pos = Self::line_col_to_char_index(&doc.text, line, col);
+                            let range = egui::text::CCursorRange::two(
+                                egui::text::CCursor::new(pos),
+                                egui::text::CCursor::new(pos),
+                            );
+                            output.state.cursor.set_char_range(Some(range));
+                            output.state.clone().store(ui.ctx(), editor_id);
                         }
 
                         if let Some(action) = find_action {
@@ -1230,6 +1427,7 @@ impl eframe::App for RustIdeApp {
             });
         });
 
+        self.show_project_search_window(ui.ctx());
         self.show_file_dialog_modal(ui.ctx());
         self.show_pending_action_modal(ui.ctx());
     }

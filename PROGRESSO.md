@@ -1,9 +1,9 @@
 # Progresso — RustIDE
 
 > Arquivo de acompanhamento do desenvolvimento. Atualizado ao final de cada etapa concluída.
-> **Última atualização:** 2026-12-02 10:55
-> **Fase atual:** P2 em andamento — M18–M21 concluídos
-> **Próxima ação:** M22 — busca no projeto.
+> **Última atualização:** 2026-12-02 11:08
+> **Fase atual:** P2 em andamento — M18–M22 concluídos
+> **Próxima ação:** M23 — destaque de sintaxe.
 
 ---
 
@@ -40,7 +40,7 @@
 - [x] **M19** — Salvar como, novo arquivo, renomear e excluir
 - [x] **M20** — Detectar alteração externa do arquivo antes de salvar
 - [x] **M21** — Busca e substituição no arquivo aberto
-- [ ] **M22** — Busca no projeto
+- [x] **M22** — Busca no projeto
 - [ ] **M23** — Destaque de sintaxe
 - [ ] **M24** — Barra de status (linha/coluna, encoding, fim de linha)
 - [ ] **M25** — Persistir última pasta, comandos e histórico de comandos
@@ -221,6 +221,13 @@
 - Barra de busca/substituição no editor (abrir com `Ctrl+F`): buscar, próximo/anterior, substituir, substituir todos, case-sensitive.
 - Seleção da ocorrência no `TextEdit` via estado do editor.
 - Status com contagem/posição de ocorrências.
+- Verificação: `cargo fmt --check` OK, `cargo clippy --workspace --all-targets -- -D warnings` OK, `cargo test --workspace` com 9 testes passando.
+
+### 2026-12-02 11:08 — M22 concluído
+
+- Janela "Buscar no projeto" (`Ctrl+Shift+F`) com busca textual recursiva no workspace.
+- Resultados mostram arquivo, linha, coluna e trecho; clique abre o arquivo e posiciona o cursor.
+- Limite de 500 resultados e truncamento seguro de linhas longas.
 - Verificação: `cargo fmt --check` OK, `cargo clippy --workspace --all-targets -- -D warnings` OK, `cargo test --workspace` com 9 testes passando.
 
 ---

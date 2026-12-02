@@ -53,7 +53,7 @@ O projeto é um workspace com um único crate: `crates/rustide-ui`.
 | Versionamento | ✅ git local, branch `main`, sem remote |
 | Binário debug | ✅ atualizado em 02/12/2026 |
 | Tamanho de `target/` | 4,0 GB (cache de build, regenerável) |
-| Código-fonte | 1827 linhas em 5 módulos Rust (`app`, `editor`, `fs`, `process`, `main`) |
+| Código-fonte | 2025 linhas em 5 módulos Rust (`app`, `editor`, `fs`, `process`, `main`) |
 | Documentação | este README + `PROGRESSO.md` |
 
 > O binário `target/debug/rustide-ui` foi recompilado em 02/12/2026 04:16 e reflete o fonte atual.
@@ -165,7 +165,7 @@ rustide/
 - Sem destaque de sintaxe.
 - Sem LSP (`clangd`), autocomplete, ir para definição ou diagnósticos.
 - Sem DAP/debug (breakpoints, step, variáveis).
-- Sem busca/substituição no projeto (busca no arquivo já existe).
+- Busca no projeto é textual simples (sem regex/replace em lote).
 - Sem “Novo projeto”. (Operações básicas de arquivo já existem: novo, salvar como, renomear, excluir.)
 - Sem modelo de projeto/workspace (build system, targets, configurações).
 - Sem terminal integrado.
@@ -174,7 +174,7 @@ rustide/
 
 ### 6.2 UX e edição
 
-- Atalhos implementados: `Ctrl+O` (abrir pasta), `Ctrl+S` (salvar), `Ctrl+W` (fechar aba), `Ctrl+F` (buscar), `Ctrl+Enter` (executar comando).
+- Atalhos implementados: `Ctrl+O` (abrir pasta), `Ctrl+S` (salvar), `Ctrl+W` (fechar aba), `Ctrl+F` (buscar), `Ctrl+Shift+F` (buscar no projeto), `Ctrl+Enter` (executar comando).
 - Sem tema claro/escuro configurável, tamanho de fonte ou preferências.
 - Editor do egui ainda é limitado para uso intenso: seleção, IME, acessibilidade e arquivos grandes não têm o mesmo nível de maturidade de editores dedicados.
 
@@ -244,6 +244,7 @@ rustide/
 
 - [ ] Destacar sintaxe (avaliar soluções para egui e tree-sitter).
 - [x] Busca/substituição no arquivo aberto.
+- [x] Busca no projeto.
 - [x] “Salvar como”, “Novo arquivo”, renomear/excluir.
 - [x] Atalhos de teclado (abrir, salvar, executar, fechar aba).
 - [x] Detectar alteração externa do arquivo antes de salvar.
