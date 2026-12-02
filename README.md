@@ -53,7 +53,7 @@ O projeto é um workspace com um único crate: `crates/rustide-ui`.
 | Versionamento | ✅ git local, branch `main`, sem remote |
 | Binário debug | ✅ atualizado em 02/12/2026 |
 | Tamanho de `target/` | 4,0 GB (cache de build, regenerável) |
-| Código-fonte | 847 linhas em `main.rs` (723 de aplicação + 124 de testes) |
+| Código-fonte | 853 linhas em `main.rs` (729 de aplicação + 124 de testes) |
 | Documentação | este README + `PROGRESSO.md` |
 
 > O binário `target/debug/rustide-ui` foi recompilado em 02/12/2026 04:16 e reflete o fonte atual.
@@ -74,7 +74,7 @@ rustide/
     └── rustide-ui/
         ├── Cargo.toml         # eframe + rfd
         └── src/
-            └── main.rs        # aplicação inteira (847 linhas, incluindo testes)
+            └── main.rs        # aplicação inteira (853 linhas, incluindo testes)
 ```
 
 ### 4.2 Janela e layout
@@ -138,7 +138,7 @@ rustide/
 ## 5. Pontos fortes
 
 1. **MVP realmente funcional:** abre pasta, edita, salva e executa comandos.
-2. **Código legível:** ≈723 linhas de aplicação em um único arquivo, ainda fácil de acompanhar e refatorar.
+2. **Código legível:** ≈729 linhas de aplicação em um único arquivo, ainda fácil de acompanhar e refatorar.
 3. **Stack moderna:** Rust edition 2024, `eframe`/`egui` 0.37.
 4. **Segurança de memória do Rust:** sem gerenciamento manual de memória; há apenas um `unsafe` pontual e isolado para enviar sinal ao grupo de processos.
 5. **Poucas dependências diretas:** `eframe`, `rfd` e `libc`.
@@ -184,7 +184,7 @@ rustide/
 
 - Só abre arquivos UTF-8; binários ou encodings diferentes geram erro.
 - Erros de `read_dir` (permissão, pasta removida) são ignorados silenciosamente.
-- Ao abrir outra pasta, `output`, `editor_text` e `selected_file` não são limpos; o arquivo selecionado pode ficar fora do novo workspace.
+- Ao abrir outra pasta, o estado anterior é limpo (saída, editor, seleção, comando, dirty); se houver comando em execução, ele é interrompido.
 - Não verifica se o arquivo foi alterado externamente antes de salvar.
 - `unwrap_or_else` no diretório atual evita panic, mas o fallback pode confundir o usuário.
 
@@ -229,6 +229,7 @@ rustide/
 - [x] Botão “Parar” e exibição do código de saída.
 - [x] Distinção visual entre stdout e stderr.
 - [x] Painel de saída somente leitura, com limite de tamanho e botão Limpar.
+- [x] Limpar estado ao abrir outra pasta.
 - [ ] Árvore de diretórios recursiva com expandir/colapsar.
 - [ ] Abas para múltiplos arquivos.
 

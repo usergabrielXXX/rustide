@@ -272,11 +272,17 @@ impl RustIdeApp {
     }
 
     fn load_folder(&mut self, path: PathBuf) {
+        if let Some(process) = self.process.take() {
+            process.stop();
+        }
+
+        self.clear_output();
         self.files.clear();
         self.selected_file = None;
         self.editor_text.clear();
         self.dirty = false;
         self.pending_action = None;
+        self.command.clear();
 
         if let Ok(entries) = fs::read_dir(&path) {
             let mut files = Vec::new();

@@ -1,9 +1,9 @@
 # Progresso — RustIDE
 
 > Arquivo de acompanhamento do desenvolvimento. Atualizado ao final de cada etapa concluída.
-> **Última atualização:** 2026-12-02 09:18
-> **Fase atual:** P1 em andamento — M06 a M11 concluídos
-> **Próxima ação:** M12 — limpar o estado ao abrir outra pasta.
+> **Última atualização:** 2026-12-02 09:25
+> **Fase atual:** P1 em andamento — M06 a M12 concluídos
+> **Próxima ação:** M13 — árvore de diretórios recursiva com expandir/colapsar.
 
 ---
 
@@ -25,7 +25,7 @@
 - [x] **M09** — Tornar o painel de saída somente leitura
 - [x] **M10** — Limitar o crescimento da saída e adicionar botão Limpar
 - [x] **M11** — Indicador de arquivo modificado e confirmação ao trocar/fechar
-- [ ] **M12** — Limpar o estado ao abrir outra pasta
+- [x] **M12** — Limpar o estado ao abrir outra pasta
 - [ ] **M13** — Árvore de diretórios recursiva com expandir/colapsar
 - [ ] **M14** — Mostrar erros de `read_dir` e de leitura de arquivo
 - [ ] **M15** — Separar `main.rs` em módulos
@@ -127,6 +127,13 @@
 - Modal de confirmação oferece `Salvar`, `Descartar` e `Cancelar`; clique fora cancela.
 - Fechamento da janela intercepta `close_requested` e envia `CancelClose` até confirmação; após confirmação, envia `ViewportCommand::Close`.
 - `load_folder` agora limpa seleção/editor/dirty (adiantamento parcial útil para M12; limpeza completa do estado permanece em M12).
+- Verificação: `cargo fmt --check` OK, `cargo clippy --workspace --all-targets -- -D warnings` OK, `cargo test --workspace` com 5 testes passando.
+
+### 2026-12-02 09:25 — M12 concluído
+
+- `load_folder` agora limpa estado da pasta anterior: saída, arquivos, seleção, editor, dirty, pending, comando.
+- Se houver comando em execução ao trocar de pasta, o processo é interrompido antes da troca.
+- Mensagem "Pasta aberta." é registrada após a limpeza.
 - Verificação: `cargo fmt --check` OK, `cargo clippy --workspace --all-targets -- -D warnings` OK, `cargo test --workspace` com 5 testes passando.
 
 ---
