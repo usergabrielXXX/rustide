@@ -53,7 +53,7 @@ O projeto é um workspace com um único crate: `crates/rustide-ui`.
 | Versionamento | ✅ git local, branch `main`, sem remote |
 | Binário debug | ✅ atualizado em 02/12/2026 |
 | Tamanho de `target/` | 4,0 GB (cache de build, regenerável) |
-| Código-fonte | 719 linhas em `main.rs` (595 de aplicação + 124 de testes) |
+| Código-fonte | 847 linhas em `main.rs` (723 de aplicação + 124 de testes) |
 | Documentação | este README + `PROGRESSO.md` |
 
 > O binário `target/debug/rustide-ui` foi recompilado em 02/12/2026 04:16 e reflete o fonte atual.
@@ -74,7 +74,7 @@ rustide/
     └── rustide-ui/
         ├── Cargo.toml         # eframe + rfd
         └── src/
-            └── main.rs        # aplicação inteira (719 linhas, incluindo testes)
+            └── main.rs        # aplicação inteira (847 linhas, incluindo testes)
 ```
 
 ### 4.2 Janela e layout
@@ -98,7 +98,7 @@ rustide/
 
 - Abre arquivos de texto UTF-8 ao clicar na lista.
 - Editor multilinha em fonte monoespaçada (`TextStyle::Monospace` + `code_editor()`).
-- Mostra o caminho completo do arquivo aberto no topo do painel central.
+- Mostra o caminho completo do arquivo aberto no topo do painel central; arquivos com alterações não salvas exibem `[modificado]`.
 - Rolagem horizontal e vertical.
 - Sem abas: apenas um arquivo por vez.
 
@@ -106,8 +106,10 @@ rustide/
 
 - Menu `Arquivo → Salvar`.
 - Grava o conteúdo do editor no arquivo selecionado via `fs::write`.
+- Ao salvar com sucesso, o estado modificado do arquivo é limpo.
 - Mensagens de sucesso/erro vão para o painel de saída.
 - Não há “Salvar como”, nem confirmação de sobrescrita.
+- Ao trocar de arquivo, abrir pasta ou fechar a janela com alterações pendentes, a IDE pede confirmação (`Salvar`, `Descartar`, `Cancelar`).
 
 ### 4.6 Executar comandos
 
@@ -136,7 +138,7 @@ rustide/
 ## 5. Pontos fortes
 
 1. **MVP realmente funcional:** abre pasta, edita, salva e executa comandos.
-2. **Código legível:** ≈595 linhas de aplicação em um único arquivo, ainda fácil de acompanhar e refatorar.
+2. **Código legível:** ≈723 linhas de aplicação em um único arquivo, ainda fácil de acompanhar e refatorar.
 3. **Stack moderna:** Rust edition 2024, `eframe`/`egui` 0.37.
 4. **Segurança de memória do Rust:** sem gerenciamento manual de memória; há apenas um `unsafe` pontual e isolado para enviar sinal ao grupo de processos.
 5. **Poucas dependências diretas:** `eframe`, `rfd` e `libc`.
@@ -168,9 +170,6 @@ rustide/
 
 ### 6.2 UX e edição
 
-- **Perda silenciosa de edições:** trocar de arquivo descarta alterações não salvas, sem aviso.
-- Sem indicador de arquivo “modificado” (dirty state).
-- Sem confirmação ao fechar a janela com alterações pendentes.
 - Sem atalhos de teclado próprios (além de Enter no comando).
 - Sem tema claro/escuro configurável, tamanho de fonte ou preferências.
 - Editor do egui ainda é limitado para uso intenso: seleção, IME, acessibilidade e arquivos grandes não têm o mesmo nível de maturidade de editores dedicados.
@@ -208,10 +207,9 @@ rustide/
 
 ## 7. Riscos técnicos
 
-1. **Perda de alterações não salvas** pode causar frustração real no uso diário.
-2. **egui como editor de código** pode se tornar um limite conforme o projeto crescer; se isso acontecer, avaliar um widget de editor dedicado ou outra stack.
-3. **Código concentrado em um arquivo** tende a dificultar a manutenção depois de adicionar abas, LSP e debug.
-4. **Histórico git ainda inicial:** o valor do versionamento depende de commits regulares.
+1. **egui como editor de código** pode se tornar um limite conforme o projeto crescer; se isso acontecer, avaliar um widget de editor dedicado ou outra stack.
+2. **Código concentrado em um arquivo** tende a dificultar a manutenção depois de adicionar abas, LSP e debug.
+3. **Histórico git ainda inicial:** o valor do versionamento depende de commits regulares.
 
 ---
 
@@ -226,7 +224,7 @@ rustide/
 
 ### Prioridade 1 — usabilidade básica
 
-- [ ] Estado “modificado” por arquivo + confirmação ao trocar/fechar.
+- [x] Estado “modificado” por arquivo + confirmação ao trocar/fechar.
 - [x] Execução assíncrona de comandos (thread + canal) e saída em tempo real.
 - [x] Botão “Parar” e exibição do código de saída.
 - [x] Distinção visual entre stdout e stderr.
@@ -291,6 +289,7 @@ O binário de desenvolvimento fica em `target/debug/rustide-ui`.
 | 02/12/2026 | P0 concluído: rustfmt, git local (commit `0179aab`), binário recompilado e `.gitignore` revisado. |
 | 02/12/2026 | M06 concluído: comandos assíncronos em thread separada, stdout/stderr em tempo real e 2 testes do runner. |
 | 02/12/2026 | M07–M10 concluídos: Parar com grupo de processos, código de saída, stderr colorido, painel somente leitura com limite e botão Limpar. |
+| 02/12/2026 | M11 concluído: indicador de arquivo modificado e confirmação ao trocar/abrir pasta/fechar com alterações não salvas. |
 
 ---
 

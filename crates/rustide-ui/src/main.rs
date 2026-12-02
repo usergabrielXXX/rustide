@@ -42,16 +42,26 @@ struct OutputChunk {
     text: String,
 }
 
+#[derive(Clone, Debug)]
+enum PendingAction {
+    OpenFile(PathBuf),
+    PickFolder,
+    CloseApp,
+}
+
 #[derive(Default)]
 struct RustIdeApp {
     workspace_dir: Option<PathBuf>,
     files: Vec<PathBuf>,
     selected_file: Option<PathBuf>,
     editor_text: String,
+    dirty: bool,
     output: VecDeque<OutputChunk>,
     output_bytes: usize,
     command: String,
     process: Option<RunningProcess>,
+    pending_action: Option<PendingAction>,
+    close_confirmed: bool,
 }
 
 #[derive(Debug)]
@@ -232,14 +242,42 @@ fn spawn_reader(
 }
 
 impl RustIdeApp {
-    fn open_folder(&mut self) {
+    fn request_action(&mut self, action: PendingAction) {
+        if self.dirty {
+            self.pending_action = Some(action);
+        } else {
+            self.execute_action(action);
+        }
+    }
+
+    fn execute_action(&mut self, action: PendingAction) {
+        match action {
+            PendingAction::OpenFile(path) => self.open_file_now(path),
+            PendingAction::PickFolder => self.pick_and_load_folder(),
+            PendingAction::CloseApp => {
+                self.dirty = false;
+                self.close_confirmed = true;
+            }
+        }
+    }
+
+    fn pick_and_load_folder(&mut self) {
         if let Some(path) = rfd::FileDialog::new().pick_folder() {
             self.load_folder(path);
         }
     }
 
+    fn open_folder(&mut self) {
+        self.request_action(PendingAction::PickFolder);
+    }
+
     fn load_folder(&mut self, path: PathBuf) {
         self.files.clear();
+        self.selected_file = None;
+        self.editor_text.clear();
+        self.dirty = false;
+        self.pending_action = None;
+
         if let Ok(entries) = fs::read_dir(&path) {
             let mut files = Vec::new();
             for entry in entries.flatten() {
@@ -255,11 +293,19 @@ impl RustIdeApp {
         self.push_output(OutputKind::Info, "Pasta aberta.\n");
     }
 
-    fn open_file(&mut self, path: PathBuf) {
+    fn request_open_file(&mut self, path: PathBuf) {
+        if self.selected_file.as_ref() == Some(&path) {
+            return;
+        }
+        self.request_action(PendingAction::OpenFile(path));
+    }
+
+    fn open_file_now(&mut self, path: PathBuf) {
         match fs::read_to_string(&path) {
             Ok(content) => {
                 self.editor_text = content;
                 self.selected_file = Some(path);
+                self.dirty = false;
             }
             Err(err) => {
                 self.push_output(
@@ -270,18 +316,25 @@ impl RustIdeApp {
         }
     }
 
-    fn save_file(&mut self) {
+    fn save_file(&mut self) -> bool {
         let Some(path) = self.selected_file.clone() else {
             self.push_output(
                 OutputKind::Info,
                 "Nenhum arquivo selecionado para salvar.\n",
             );
-            return;
+            return false;
         };
 
         match fs::write(&path, &self.editor_text) {
-            Ok(()) => self.push_output(OutputKind::Info, &format!("Salvo: {}\n", path.display())),
-            Err(err) => self.push_output(OutputKind::Error, &format!("Erro ao salvar: {err}\n")),
+            Ok(()) => {
+                self.dirty = false;
+                self.push_output(OutputKind::Info, &format!("Salvo: {}\n", path.display()));
+                true
+            }
+            Err(err) => {
+                self.push_output(OutputKind::Error, &format!("Erro ao salvar: {err}\n"));
+                false
+            }
         }
     }
 
@@ -367,6 +420,58 @@ impl RustIdeApp {
         if finished || disconnected {
             self.ensure_output_newline();
             self.process = None;
+        }
+    }
+
+    fn show_pending_action_modal(&mut self, ctx: &egui::Context) {
+        let Some(action) = self.pending_action.clone() else {
+            return;
+        };
+
+        let modal = egui::Modal::new(egui::Id::unique("discard_changes_modal"));
+        let response = modal.show(ctx, |ui| {
+            ui.set_width(420.0);
+            ui.heading("Alterações não salvas");
+            ui.add_space(8.0);
+            ui.label("O arquivo atual tem alterações não salvas. O que você deseja fazer?");
+            ui.add_space(12.0);
+
+            let mut chosen: Option<&str> = None;
+            ui.horizontal(|ui| {
+                if ui.button("Salvar").clicked() {
+                    chosen = Some("save");
+                }
+                if ui.button("Descartar").clicked() {
+                    chosen = Some("discard");
+                }
+                if ui.button("Cancelar").clicked() {
+                    chosen = Some("cancel");
+                }
+            });
+            chosen
+        });
+
+        let mut chosen = response.inner;
+        if chosen.is_none() && response.backdrop_response.clicked() {
+            chosen = Some("cancel");
+        }
+
+        match chosen {
+            Some("save") => {
+                if self.save_file() {
+                    self.pending_action = None;
+                    self.execute_action(action);
+                }
+            }
+            Some("discard") => {
+                self.dirty = false;
+                self.pending_action = None;
+                self.execute_action(action);
+            }
+            Some("cancel") => {
+                self.pending_action = None;
+            }
+            _ => {}
         }
     }
 
@@ -469,6 +574,18 @@ impl eframe::App for RustIdeApp {
         if self.process.is_some() {
             ctx.request_repaint_after(Duration::from_millis(30));
         }
+
+        if self.close_confirmed {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            return;
+        }
+
+        if ctx.input(|i| i.viewport().close_requested()) && self.dirty {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            if self.pending_action.is_none() {
+                self.pending_action = Some(PendingAction::CloseApp);
+            }
+        }
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
@@ -566,31 +683,41 @@ impl eframe::App for RustIdeApp {
                             .unwrap_or_else(|| path.display().to_string());
                         let selected = self.selected_file.as_ref() == Some(&path);
                         if ui.selectable_label(selected, name).clicked() {
-                            self.open_file(path);
+                            self.request_open_file(path);
                         }
                     }
                 });
             });
 
         egui::CentralPanel::default().show(ui, |ui| {
-            let title = self
-                .selected_file
-                .as_ref()
-                .map(|p| p.display().to_string())
-                .unwrap_or_else(|| "Sem arquivo aberto".to_string());
+            let title = match &self.selected_file {
+                Some(path) => {
+                    let mut title = path.display().to_string();
+                    if self.dirty {
+                        title.push_str(" [modificado]");
+                    }
+                    title
+                }
+                None => "Sem arquivo aberto".to_string(),
+            };
             ui.heading(title);
             ui.separator();
 
             egui::ScrollArea::both().show(ui, |ui| {
-                ui.add(
+                let response = ui.add(
                     egui::TextEdit::multiline(&mut self.editor_text)
                         .font(egui::TextStyle::Monospace)
                         .code_editor()
                         .desired_width(f32::INFINITY)
                         .desired_rows(30),
                 );
+                if response.changed() && self.selected_file.is_some() {
+                    self.dirty = true;
+                }
             });
         });
+
+        self.show_pending_action_modal(ui.ctx());
     }
 }
 

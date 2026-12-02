@@ -1,9 +1,9 @@
 # Progresso — RustIDE
 
 > Arquivo de acompanhamento do desenvolvimento. Atualizado ao final de cada etapa concluída.
-> **Última atualização:** 2026-12-02 09:03
-> **Fase atual:** P1 em andamento — M06 a M10 concluídos
-> **Próxima ação:** M11 — indicador de arquivo modificado e confirmação ao trocar/fechar.
+> **Última atualização:** 2026-12-02 09:18
+> **Fase atual:** P1 em andamento — M06 a M11 concluídos
+> **Próxima ação:** M12 — limpar o estado ao abrir outra pasta.
 
 ---
 
@@ -24,7 +24,7 @@
 - [x] **M08** — Distinguir stderr de stdout na saída
 - [x] **M09** — Tornar o painel de saída somente leitura
 - [x] **M10** — Limitar o crescimento da saída e adicionar botão Limpar
-- [ ] **M11** — Indicador de arquivo modificado e confirmação ao trocar/fechar
+- [x] **M11** — Indicador de arquivo modificado e confirmação ao trocar/fechar
 - [ ] **M12** — Limpar o estado ao abrir outra pasta
 - [ ] **M13** — Árvore de diretórios recursiva com expandir/colapsar
 - [ ] **M14** — Mostrar erros de `read_dir` e de leitura de arquivo
@@ -118,6 +118,16 @@
 - Adicionados testes `marks_stderr_separately` e `limits_output_growth`.
 - Verificação: `cargo fmt --check` OK, `cargo clippy --workspace --all-targets -- -D warnings` OK, `cargo test --workspace` com 5 testes passando.
 - Binário debug recompilado e aberto por 6 s sem panic (fechado pelo timeout).
+
+### 2026-12-02 09:18 — M11 concluído
+
+- Adicionado estado `dirty` e título do editor marca arquivo modificado como `[modificado]`.
+- Edição no `TextEdit` marca o arquivo como modificado; salvar com sucesso limpa o estado.
+- Ações destrutivas (abrir outro arquivo, abrir pasta, fechar janela) passam por confirmação quando há alterações não salvas.
+- Modal de confirmação oferece `Salvar`, `Descartar` e `Cancelar`; clique fora cancela.
+- Fechamento da janela intercepta `close_requested` e envia `CancelClose` até confirmação; após confirmação, envia `ViewportCommand::Close`.
+- `load_folder` agora limpa seleção/editor/dirty (adiantamento parcial útil para M12; limpeza completa do estado permanece em M12).
+- Verificação: `cargo fmt --check` OK, `cargo clippy --workspace --all-targets -- -D warnings` OK, `cargo test --workspace` com 5 testes passando.
 
 ---
 
