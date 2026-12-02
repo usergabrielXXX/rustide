@@ -305,6 +305,31 @@ impl RustIdeApp {
         clicked
     }
 
+    fn handle_shortcuts(&mut self, ctx: &egui::Context) {
+        let (ctrl_o, ctrl_s, ctrl_w, ctrl_enter) = ctx.input(|i| {
+            let ctrl = i.modifiers.ctrl || i.modifiers.command;
+            (
+                ctrl && i.key_pressed(egui::Key::O),
+                ctrl && i.key_pressed(egui::Key::S),
+                ctrl && i.key_pressed(egui::Key::W),
+                ctrl && i.key_pressed(egui::Key::Enter),
+            )
+        });
+
+        if ctrl_o {
+            self.open_folder();
+        }
+        if ctrl_s {
+            self.save_file();
+        }
+        if ctrl_w && let Some(idx) = self.editor.active {
+            self.request_close_tab(idx);
+        }
+        if ctrl_enter {
+            self.run_command();
+        }
+    }
+
     fn show_pending_action_modal(&mut self, ctx: &egui::Context) {
         let Some(action) = self.pending_action.clone() else {
             return;
@@ -483,18 +508,28 @@ impl eframe::App for RustIdeApp {
                 self.pending_action = Some(PendingAction::CloseApp);
             }
         }
+
+        if self.pending_action.is_none() {
+            self.handle_shortcuts(ctx);
+        }
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         egui::Panel::top("menu_bar").show(ui, |ui| {
             egui::MenuBar::new().ui(ui, |ui| {
                 ui.menu_button("Arquivo", |ui| {
-                    if ui.button("Abrir pasta...").clicked() {
+                    if ui.button("Abrir pasta... (Ctrl+O)").clicked() {
                         self.open_folder();
                         ui.close();
                     }
-                    if ui.button("Salvar").clicked() {
+                    if ui.button("Salvar (Ctrl+S)").clicked() {
                         self.save_file();
+                        ui.close();
+                    }
+                    if ui.button("Fechar aba (Ctrl+W)").clicked() {
+                        if let Some(idx) = self.editor.active {
+                            self.request_close_tab(idx);
+                        }
                         ui.close();
                     }
                 });

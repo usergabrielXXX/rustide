@@ -174,7 +174,7 @@ rustide/
 
 ### 6.2 UX e edição
 
-- Sem atalhos de teclado próprios (além de Enter no comando).
+- Atalhos implementados: `Ctrl+O` (abrir pasta), `Ctrl+S` (salvar), `Ctrl+W` (fechar aba), `Ctrl+Enter` (executar comando).
 - Sem tema claro/escuro configurável, tamanho de fonte ou preferências.
 - Editor do egui ainda é limitado para uso intenso: seleção, IME, acessibilidade e arquivos grandes não têm o mesmo nível de maturidade de editores dedicados.
 
@@ -245,7 +245,7 @@ rustide/
 - [ ] Destacar sintaxe (avaliar soluções para egui e tree-sitter).
 - [ ] Busca/substituição.
 - [ ] “Salvar como”, “Novo arquivo”, renomear/excluir.
-- [ ] Atalhos de teclado (abrir, salvar, executar, fechar aba).
+- [x] Atalhos de teclado (abrir, salvar, executar, fechar aba).
 - [ ] Persistir última pasta/comandos.
 
 ### Prioridade 3 — IDE de verdade

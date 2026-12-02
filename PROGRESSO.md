@@ -1,9 +1,9 @@
 # Progresso — RustIDE
 
 > Arquivo de acompanhamento do desenvolvimento. Atualizado ao final de cada etapa concluída.
-> **Última atualização:** 2026-12-02 10:12
-> **Fase atual:** P1 concluído — iniciando P2
-> **Próxima ação:** M18 — atalhos de teclado (abrir, salvar, executar, fechar aba).
+> **Última atualização:** 2026-12-02 10:20
+> **Fase atual:** P2 em andamento — M18 concluído
+> **Próxima ação:** M19 — salvar como, novo arquivo, renomear e excluir.
 
 ---
 
@@ -31,6 +31,22 @@
 - [x] **M15** — Separar `main.rs` em módulos
 - [x] **M16** — Primeiros testes unitários
 - [x] **M17** — Abas para múltiplos arquivos abertos
+
+---
+
+## P2 — Produtividade
+
+- [x] **M18** — Atalhos de teclado (abrir, salvar, executar, fechar aba)
+- [ ] **M19** — Salvar como, novo arquivo, renomear e excluir
+- [ ] **M20** — Detectar alteração externa do arquivo antes de salvar
+- [ ] **M21** — Busca e substituição no arquivo aberto
+- [ ] **M22** — Busca no projeto
+- [ ] **M23** — Destaque de sintaxe
+- [ ] **M24** — Barra de status (linha/coluna, encoding, fim de linha)
+- [ ] **M25** — Persistir última pasta, comandos e histórico de comandos
+- [ ] **M26** — Tema, tamanho de fonte e preferências
+- [ ] **M27** — Tratar arquivos não UTF-8 e binários com aviso claro
+- [ ] **M28** — Hook de pre-commit local com fmt, clippy e testes
 
 ---
 
@@ -177,6 +193,13 @@
 - Salvar grava o documento ativo; confirmação de Salvar em ação global salva todos os dirty.
 - Adicionados testes de editor para reuso de aba e ajuste de aba ativa ao fechar.
 - Verificação: `cargo fmt --all -- --check` OK, `cargo clippy --workspace --all-targets -- -D warnings` OK, `cargo test --workspace` com 9 testes passando.
+
+### 2026-12-02 10:20 — M18 concluído
+
+- Adicionados atalhos de teclado: `Ctrl+O` (abrir pasta), `Ctrl+S` (salvar), `Ctrl+W` (fechar aba), `Ctrl+Enter` (executar comando).
+- Atalhos são ignorados enquanto há confirmação modal pendente.
+- Menu `Arquivo` exibe as combinações de teclas.
+- Verificação: `cargo fmt --check` OK, `cargo clippy --workspace --all-targets -- -D warnings` OK, `cargo test --workspace` com 9 testes passando.
 
 ---
 
