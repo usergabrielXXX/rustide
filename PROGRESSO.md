@@ -1,9 +1,9 @@
 # Progresso — RustIDE
 
 > Arquivo de acompanhamento do desenvolvimento. Atualizado ao final de cada etapa concluída.
-> **Última atualização:** 2026-12-02 09:35
-> **Fase atual:** P1 em andamento — M06 a M13 concluídos
-> **Próxima ação:** M14 — mostrar erros de `read_dir` e de leitura de arquivo.
+> **Última atualização:** 2026-12-02 09:42
+> **Fase atual:** P1 em andamento — M06 a M14 concluídos
+> **Próxima ação:** M15 — separar `main.rs` em módulos.
 
 ---
 
@@ -27,7 +27,7 @@
 - [x] **M11** — Indicador de arquivo modificado e confirmação ao trocar/fechar
 - [x] **M12** — Limpar o estado ao abrir outra pasta
 - [x] **M13** — Árvore de diretórios recursiva com expandir/colapsar
-- [ ] **M14** — Mostrar erros de `read_dir` e de leitura de arquivo
+- [x] **M14** — Mostrar erros de `read_dir` e de leitura de arquivo
 - [ ] **M15** — Separar `main.rs` em módulos
 - [ ] **M16** — Primeiros testes unitários
 - [ ] **M17** — Abas para múltiplos arquivos abertos
@@ -142,6 +142,13 @@
 - `FileNode` guarda `path`, `name`, `is_dir`, `expanded`, `loaded`, `children`.
 - Diretórios são carregados de forma preguiçosa ao expandir; ordenação: diretórios primeiro, depois arquivos, alfabética case-insensitive.
 - UI usa `CollapsingHeader` para pastas e `selectable_label` para arquivos.
+- Verificação: `cargo fmt --check` OK, `cargo clippy --workspace --all-targets -- -D warnings` OK, `cargo test --workspace` com 5 testes passando.
+
+### 2026-12-02 09:42 — M14 concluído
+
+- `read_dir_nodes` agora retorna `(Vec<FileNode>, Vec<String>)` e reporta erros de `read_dir` e de entradas individuais.
+- `load_folder` e a expansão preguiçosa da árvore exibem erros no painel de saída.
+- Erros de abertura de arquivo já eram exibidos; comportamento mantido.
 - Verificação: `cargo fmt --check` OK, `cargo clippy --workspace --all-targets -- -D warnings` OK, `cargo test --workspace` com 5 testes passando.
 
 ---

@@ -230,32 +230,43 @@ fn signal_process_group(pid: u32, signal: i32) {
 #[cfg(not(unix))]
 fn signal_process_group(_pid: u32, _signal: i32) {}
 
-fn read_dir_nodes(path: &std::path::Path) -> Vec<FileNode> {
+fn read_dir_nodes(path: &std::path::Path) -> (Vec<FileNode>, Vec<String>) {
     let mut nodes = Vec::new();
-    if let Ok(entries) = fs::read_dir(path) {
-        for entry in entries.flatten() {
-            let p = entry.path();
-            let is_dir = p.is_dir();
-            let name = p
-                .file_name()
-                .map(|n| n.to_string_lossy().to_string())
-                .unwrap_or_else(|| p.display().to_string());
-            nodes.push(FileNode {
-                path: p,
-                name,
-                is_dir,
-                expanded: false,
-                loaded: !is_dir,
-                children: Vec::new(),
-            });
+    let mut errors = Vec::new();
+    match fs::read_dir(path) {
+        Ok(entries) => {
+            for entry in entries {
+                match entry {
+                    Ok(entry) => {
+                        let p = entry.path();
+                        let is_dir = p.is_dir();
+                        let name = p
+                            .file_name()
+                            .map(|n| n.to_string_lossy().to_string())
+                            .unwrap_or_else(|| p.display().to_string());
+                        nodes.push(FileNode {
+                            path: p,
+                            name,
+                            is_dir,
+                            expanded: false,
+                            loaded: !is_dir,
+                            children: Vec::new(),
+                        });
+                    }
+                    Err(err) => {
+                        errors.push(format!("Erro ao ler entrada em {}: {err}", path.display()))
+                    }
+                }
+            }
         }
+        Err(err) => errors.push(format!("Erro ao ler pasta {}: {err}", path.display())),
     }
     nodes.sort_by(|a, b| {
         b.is_dir
             .cmp(&a.is_dir)
             .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
     });
-    nodes
+    (nodes, errors)
 }
 
 fn spawn_reader(
@@ -322,9 +333,13 @@ impl RustIdeApp {
         self.pending_action = None;
         self.command.clear();
 
-        self.file_tree = read_dir_nodes(&path);
+        let (nodes, errors) = read_dir_nodes(&path);
+        self.file_tree = nodes;
         self.workspace_dir = Some(path);
         self.push_output(OutputKind::Info, "Pasta aberta.\n");
+        for err in errors {
+            self.push_output(OutputKind::Error, &format!("{err}\n"));
+        }
     }
 
     fn request_open_file(&mut self, path: PathBuf) {
@@ -461,6 +476,7 @@ impl RustIdeApp {
         ui: &mut egui::Ui,
         nodes: &mut [FileNode],
         selected: &Option<PathBuf>,
+        errors: &mut Vec<String>,
     ) -> Option<PathBuf> {
         let mut clicked: Option<PathBuf> = None;
 
@@ -470,11 +486,13 @@ impl RustIdeApp {
                     .id_salt(node.path.to_string_lossy().to_string())
                     .show(ui, |ui| {
                         if !node.loaded {
-                            node.children = read_dir_nodes(&node.path);
+                            let (children, load_errors) = read_dir_nodes(&node.path);
+                            node.children = children;
                             node.loaded = true;
+                            errors.extend(load_errors);
                         }
                         if let Some(path) =
-                            Self::render_file_nodes(ui, &mut node.children, selected)
+                            Self::render_file_nodes(ui, &mut node.children, selected, errors)
                         {
                             clicked = Some(path);
                         }
@@ -744,9 +762,14 @@ impl eframe::App for RustIdeApp {
 
                 egui::ScrollArea::vertical().show(ui, |ui| {
                     let selected = self.selected_file.clone();
-                    if let Some(path) = Self::render_file_nodes(ui, &mut self.file_tree, &selected)
+                    let mut errors = Vec::new();
+                    if let Some(path) =
+                        Self::render_file_nodes(ui, &mut self.file_tree, &selected, &mut errors)
                     {
                         self.request_open_file(path);
+                    }
+                    for err in errors {
+                        self.push_output(OutputKind::Error, &format!("{err}\n"));
                     }
                 });
             });
