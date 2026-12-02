@@ -1,9 +1,9 @@
 # Progresso — RustIDE
 
 > Arquivo de acompanhamento do desenvolvimento. Atualizado ao final de cada etapa concluída.
-> **Última atualização:** 2026-12-02 11:08
-> **Fase atual:** P2 em andamento — M18–M22 concluídos
-> **Próxima ação:** M23 — destaque de sintaxe.
+> **Última atualização:** 2026-12-02 11:20
+> **Fase atual:** P2 em andamento — M18–M23 concluídos
+> **Próxima ação:** M24 — barra de status (linha/coluna, encoding, fim de linha).
 
 ---
 
@@ -41,7 +41,7 @@
 - [x] **M20** — Detectar alteração externa do arquivo antes de salvar
 - [x] **M21** — Busca e substituição no arquivo aberto
 - [x] **M22** — Busca no projeto
-- [ ] **M23** — Destaque de sintaxe
+- [x] **M23** — Destaque de sintaxe
 - [ ] **M24** — Barra de status (linha/coluna, encoding, fim de linha)
 - [ ] **M25** — Persistir última pasta, comandos e histórico de comandos
 - [ ] **M26** — Tema, tamanho de fonte e preferências
@@ -228,6 +228,13 @@
 - Janela "Buscar no projeto" (`Ctrl+Shift+F`) com busca textual recursiva no workspace.
 - Resultados mostram arquivo, linha, coluna e trecho; clique abre o arquivo e posiciona o cursor.
 - Limite de 500 resultados e truncamento seguro de linhas longas.
+- Verificação: `cargo fmt --check` OK, `cargo clippy --workspace --all-targets -- -D warnings` OK, `cargo test --workspace` com 9 testes passando.
+
+### 2026-12-02 11:20 — M23 concluído
+
+- Adicionado `highlight.rs` com destaque simples para C/C++/Rust (comentários, strings, números, palavras-chave).
+- `TextEdit` do editor usa layouter customizado via `crate::highlight::highlight`.
+- Sem dependências novas; destaque aplicado por extensão de arquivo.
 - Verificação: `cargo fmt --check` OK, `cargo clippy --workspace --all-targets -- -D warnings` OK, `cargo test --workspace` com 9 testes passando.
 
 ---

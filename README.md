@@ -53,7 +53,7 @@ O projeto é um workspace com um único crate: `crates/rustide-ui`.
 | Versionamento | ✅ git local, branch `main`, sem remote |
 | Binário debug | ✅ atualizado em 02/12/2026 |
 | Tamanho de `target/` | 4,0 GB (cache de build, regenerável) |
-| Código-fonte | 2025 linhas em 5 módulos Rust (`app`, `editor`, `fs`, `process`, `main`) |
+| Código-fonte | 2302 linhas em 6 módulos Rust (`app`, `editor`, `fs`, `highlight`, `process`, `main`) |
 | Documentação | este README + `PROGRESSO.md` |
 
 > O binário `target/debug/rustide-ui` foi recompilado em 02/12/2026 04:16 e reflete o fonte atual.
@@ -78,6 +78,7 @@ rustide/
             ├── app.rs         # estado, saída e UI
             ├── editor.rs      # estado do editor
             ├── fs.rs          # árvore de arquivos
+            ├── highlight.rs   # destaque de sintaxe
             └── process.rs     # execução assíncrona de comandos
 ```
 
@@ -162,7 +163,7 @@ rustide/
 ### 6.1 Funcionalidades ausentes
 
 - Árvore de diretórios recursiva sem ações de refresh, renomear, excluir ou criar arquivos.
-- Sem destaque de sintaxe.
+- Destaque de sintaxe simples (C/C++/Rust) via tokenizer próprio; pode evoluir para syntect/tree-sitter.
 - Sem LSP (`clangd`), autocomplete, ir para definição ou diagnósticos.
 - Sem DAP/debug (breakpoints, step, variáveis).
 - Busca no projeto é textual simples (sem regex/replace em lote).
@@ -242,7 +243,7 @@ rustide/
 
 ### Prioridade 2 — produtividade
 
-- [ ] Destacar sintaxe (avaliar soluções para egui e tree-sitter).
+- [x] Destaque de sintaxe (C/C++/Rust, tokenizer simples).
 - [x] Busca/substituição no arquivo aberto.
 - [x] Busca no projeto.
 - [x] “Salvar como”, “Novo arquivo”, renomear/excluir.

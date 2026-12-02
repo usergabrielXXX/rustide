@@ -1319,10 +1319,22 @@ impl eframe::App for RustIdeApp {
 
                     if let Some(doc) = self.editor.documents.get_mut(idx) {
                         let editor_id = egui::Id::unique(("editor_text", idx));
+                        let path_str = doc.path.display().to_string();
+                        let mut layouter =
+                            |ui: &egui::Ui, text: &dyn egui::TextBuffer, wrap_width: f32| {
+                                let job = crate::highlight::highlight(
+                                    ui,
+                                    text.as_str(),
+                                    &path_str,
+                                    wrap_width,
+                                );
+                                ui.fonts_mut(|f| f.layout_job(job))
+                            };
                         let mut output = egui::TextEdit::multiline(&mut doc.text)
                             .id(editor_id)
                             .font(egui::TextStyle::Monospace)
                             .code_editor()
+                            .layouter(&mut layouter)
                             .desired_width(f32::INFINITY)
                             .desired_rows(30)
                             .show(ui);
