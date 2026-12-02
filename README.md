@@ -53,7 +53,7 @@ O projeto é um workspace com um único crate: `crates/rustide-ui`.
 | Versionamento | ✅ git local, branch `main`, sem remote |
 | Binário debug | ✅ atualizado em 02/12/2026 |
 | Tamanho de `target/` | 4,0 GB (cache de build, regenerável) |
-| Código-fonte | 853 linhas em `main.rs` (729 de aplicação + 124 de testes) |
+| Código-fonte | 909 linhas em `main.rs` (785 de aplicação + 124 de testes) |
 | Documentação | este README + `PROGRESSO.md` |
 
 > O binário `target/debug/rustide-ui` foi recompilado em 02/12/2026 04:16 e reflete o fonte atual.
@@ -74,7 +74,7 @@ rustide/
     └── rustide-ui/
         ├── Cargo.toml         # eframe + rfd
         └── src/
-            └── main.rs        # aplicação inteira (853 linhas, incluindo testes)
+            └── main.rs        # aplicação inteira (909 linhas, incluindo testes)
 ```
 
 ### 4.2 Janela e layout
@@ -91,7 +91,7 @@ rustide/
 
 - Menu `Arquivo → Abrir pasta...`.
 - Diálogo nativo via `rfd::FileDialog::pick_folder`.
-- Lista os arquivos **do nível raiz** da pasta escolhida, em ordem alfabética.
+- Monta uma árvore recursiva de arquivos e subpastas, com expandir/colapsar (carregamento preguiçoso).
 - Mostra o caminho da pasta aberta no painel esquerdo.
 
 ### 4.4 Editor
@@ -138,7 +138,7 @@ rustide/
 ## 5. Pontos fortes
 
 1. **MVP realmente funcional:** abre pasta, edita, salva e executa comandos.
-2. **Código legível:** ≈729 linhas de aplicação em um único arquivo, ainda fácil de acompanhar e refatorar.
+2. **Código legível:** ≈785 linhas de aplicação em um único arquivo, ainda fácil de acompanhar e refatorar.
 3. **Stack moderna:** Rust edition 2024, `eframe`/`egui` 0.37.
 4. **Segurança de memória do Rust:** sem gerenciamento manual de memória; há apenas um `unsafe` pontual e isolado para enviar sinal ao grupo de processos.
 5. **Poucas dependências diretas:** `eframe`, `rfd` e `libc`.
@@ -156,7 +156,7 @@ rustide/
 
 ### 6.1 Funcionalidades ausentes
 
-- Árvore de diretórios **não recursiva**: subpastas não aparecem.
+- Árvore de diretórios recursiva sem ações de refresh, renomear, excluir ou criar arquivos.
 - Sem abas ou múltiplos arquivos abertos ao mesmo tempo.
 - Sem destaque de sintaxe.
 - Sem LSP (`clangd`), autocomplete, ir para definição ou diagnósticos.
@@ -230,7 +230,7 @@ rustide/
 - [x] Distinção visual entre stdout e stderr.
 - [x] Painel de saída somente leitura, com limite de tamanho e botão Limpar.
 - [x] Limpar estado ao abrir outra pasta.
-- [ ] Árvore de diretórios recursiva com expandir/colapsar.
+- [x] Árvore de diretórios recursiva com expandir/colapsar.
 - [ ] Abas para múltiplos arquivos.
 
 ### Prioridade 2 — produtividade
@@ -291,6 +291,8 @@ O binário de desenvolvimento fica em `target/debug/rustide-ui`.
 | 02/12/2026 | M06 concluído: comandos assíncronos em thread separada, stdout/stderr em tempo real e 2 testes do runner. |
 | 02/12/2026 | M07–M10 concluídos: Parar com grupo de processos, código de saída, stderr colorido, painel somente leitura com limite e botão Limpar. |
 | 02/12/2026 | M11 concluído: indicador de arquivo modificado e confirmação ao trocar/abrir pasta/fechar com alterações não salvas. |
+| 02/12/2026 | M12 concluído: limpeza de estado ao abrir outra pasta, incluindo interrupção de processo em execução. |
+| 02/12/2026 | M13 concluído: árvore de diretórios recursiva com expandir/colapsar e carregamento preguiçoso. |
 
 ---
 

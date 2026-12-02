@@ -1,9 +1,9 @@
 # Progresso — RustIDE
 
 > Arquivo de acompanhamento do desenvolvimento. Atualizado ao final de cada etapa concluída.
-> **Última atualização:** 2026-12-02 09:25
-> **Fase atual:** P1 em andamento — M06 a M12 concluídos
-> **Próxima ação:** M13 — árvore de diretórios recursiva com expandir/colapsar.
+> **Última atualização:** 2026-12-02 09:35
+> **Fase atual:** P1 em andamento — M06 a M13 concluídos
+> **Próxima ação:** M14 — mostrar erros de `read_dir` e de leitura de arquivo.
 
 ---
 
@@ -26,7 +26,7 @@
 - [x] **M10** — Limitar o crescimento da saída e adicionar botão Limpar
 - [x] **M11** — Indicador de arquivo modificado e confirmação ao trocar/fechar
 - [x] **M12** — Limpar o estado ao abrir outra pasta
-- [ ] **M13** — Árvore de diretórios recursiva com expandir/colapsar
+- [x] **M13** — Árvore de diretórios recursiva com expandir/colapsar
 - [ ] **M14** — Mostrar erros de `read_dir` e de leitura de arquivo
 - [ ] **M15** — Separar `main.rs` em módulos
 - [ ] **M16** — Primeiros testes unitários
@@ -134,6 +134,14 @@
 - `load_folder` agora limpa estado da pasta anterior: saída, arquivos, seleção, editor, dirty, pending, comando.
 - Se houver comando em execução ao trocar de pasta, o processo é interrompido antes da troca.
 - Mensagem "Pasta aberta." é registrada após a limpeza.
+- Verificação: `cargo fmt --check` OK, `cargo clippy --workspace --all-targets -- -D warnings` OK, `cargo test --workspace` com 5 testes passando.
+
+### 2026-12-02 09:35 — M13 concluído
+
+- `files: Vec<PathBuf>` substituído por árvore recursiva `file_tree: Vec<FileNode>`.
+- `FileNode` guarda `path`, `name`, `is_dir`, `expanded`, `loaded`, `children`.
+- Diretórios são carregados de forma preguiçosa ao expandir; ordenação: diretórios primeiro, depois arquivos, alfabética case-insensitive.
+- UI usa `CollapsingHeader` para pastas e `selectable_label` para arquivos.
 - Verificação: `cargo fmt --check` OK, `cargo clippy --workspace --all-targets -- -D warnings` OK, `cargo test --workspace` com 5 testes passando.
 
 ---

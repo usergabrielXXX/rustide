@@ -49,10 +49,20 @@ enum PendingAction {
     CloseApp,
 }
 
+#[derive(Clone, Debug)]
+struct FileNode {
+    path: PathBuf,
+    name: String,
+    is_dir: bool,
+    expanded: bool,
+    loaded: bool,
+    children: Vec<FileNode>,
+}
+
 #[derive(Default)]
 struct RustIdeApp {
     workspace_dir: Option<PathBuf>,
-    files: Vec<PathBuf>,
+    file_tree: Vec<FileNode>,
     selected_file: Option<PathBuf>,
     editor_text: String,
     dirty: bool,
@@ -220,6 +230,34 @@ fn signal_process_group(pid: u32, signal: i32) {
 #[cfg(not(unix))]
 fn signal_process_group(_pid: u32, _signal: i32) {}
 
+fn read_dir_nodes(path: &std::path::Path) -> Vec<FileNode> {
+    let mut nodes = Vec::new();
+    if let Ok(entries) = fs::read_dir(path) {
+        for entry in entries.flatten() {
+            let p = entry.path();
+            let is_dir = p.is_dir();
+            let name = p
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_else(|| p.display().to_string());
+            nodes.push(FileNode {
+                path: p,
+                name,
+                is_dir,
+                expanded: false,
+                loaded: !is_dir,
+                children: Vec::new(),
+            });
+        }
+    }
+    nodes.sort_by(|a, b| {
+        b.is_dir
+            .cmp(&a.is_dir)
+            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+    });
+    nodes
+}
+
 fn spawn_reader(
     mut reader: Box<dyn Read + Send>,
     sender: mpsc::Sender<ProcessEvent>,
@@ -277,24 +315,14 @@ impl RustIdeApp {
         }
 
         self.clear_output();
-        self.files.clear();
+        self.file_tree.clear();
         self.selected_file = None;
         self.editor_text.clear();
         self.dirty = false;
         self.pending_action = None;
         self.command.clear();
 
-        if let Ok(entries) = fs::read_dir(&path) {
-            let mut files = Vec::new();
-            for entry in entries.flatten() {
-                let p = entry.path();
-                if p.is_file() {
-                    files.push(p);
-                }
-            }
-            files.sort();
-            self.files = files;
-        }
+        self.file_tree = read_dir_nodes(&path);
         self.workspace_dir = Some(path);
         self.push_output(OutputKind::Info, "Pasta aberta.\n");
     }
@@ -427,6 +455,40 @@ impl RustIdeApp {
             self.ensure_output_newline();
             self.process = None;
         }
+    }
+
+    fn render_file_nodes(
+        ui: &mut egui::Ui,
+        nodes: &mut [FileNode],
+        selected: &Option<PathBuf>,
+    ) -> Option<PathBuf> {
+        let mut clicked: Option<PathBuf> = None;
+
+        for node in nodes {
+            if node.is_dir {
+                let header = egui::CollapsingHeader::new(&node.name)
+                    .id_salt(node.path.to_string_lossy().to_string())
+                    .show(ui, |ui| {
+                        if !node.loaded {
+                            node.children = read_dir_nodes(&node.path);
+                            node.loaded = true;
+                        }
+                        if let Some(path) =
+                            Self::render_file_nodes(ui, &mut node.children, selected)
+                        {
+                            clicked = Some(path);
+                        }
+                    });
+                node.expanded = header.openness > 0.0;
+            } else {
+                let is_selected = selected.as_ref() == Some(&node.path);
+                if ui.selectable_label(is_selected, &node.name).clicked() {
+                    clicked = Some(node.path.clone());
+                }
+            }
+        }
+
+        clicked
     }
 
     fn show_pending_action_modal(&mut self, ctx: &egui::Context) {
@@ -681,16 +743,10 @@ impl eframe::App for RustIdeApp {
                 }
 
                 egui::ScrollArea::vertical().show(ui, |ui| {
-                    let files = self.files.clone();
-                    for path in files {
-                        let name = path
-                            .file_name()
-                            .map(|n| n.to_string_lossy().to_string())
-                            .unwrap_or_else(|| path.display().to_string());
-                        let selected = self.selected_file.as_ref() == Some(&path);
-                        if ui.selectable_label(selected, name).clicked() {
-                            self.request_open_file(path);
-                        }
+                    let selected = self.selected_file.clone();
+                    if let Some(path) = Self::render_file_nodes(ui, &mut self.file_tree, &selected)
+                    {
+                        self.request_open_file(path);
                     }
                 });
             });
