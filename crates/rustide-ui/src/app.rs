@@ -1,12 +1,13 @@
 use eframe::egui;
 use std::collections::VecDeque;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::TryRecvError;
 use std::time::Duration;
 
 use crate::editor::EditorState;
 use crate::fs::{FileNode, read_dir_nodes};
+use crate::lsp::{self, CompletionItem, LspClient, LspUpdate};
 use crate::persist::{
     self, MAX_FONT_SIZE, MAX_HISTORY, MIN_FONT_SIZE, PersistedState, Preferences, ThemeChoice,
 };
@@ -45,6 +46,12 @@ struct FindBarState {
     status: String,
 }
 
+#[derive(Default)]
+struct CompletionState {
+    open: bool,
+    items: Vec<CompletionItem>,
+}
+
 #[derive(Clone, Debug)]
 struct ProjectSearchResult {
     path: PathBuf,
@@ -78,6 +85,9 @@ pub struct RustIdeApp {
     pending_jump: Option<(PathBuf, usize, usize)>,
     preferences: Preferences,
     apply_prefs: bool,
+    lsp: LspClient,
+    completion: CompletionState,
+    show_diagnostics: bool,
 }
 
 impl Default for RustIdeApp {
@@ -123,6 +133,9 @@ impl RustIdeApp {
             pending_jump: None,
             preferences: Preferences::default(),
             apply_prefs: true,
+            lsp: LspClient::default(),
+            completion: CompletionState::default(),
+            show_diagnostics: false,
         }
     }
 
@@ -192,6 +205,9 @@ impl RustIdeApp {
                 self.close_confirmed = true;
             }
             PendingAction::CloseTab(idx) => {
+                if let Some(path) = self.editor.documents.get(idx).map(|doc| doc.path.clone()) {
+                    self.lsp.did_close(&path);
+                }
                 self.editor.close(idx);
             }
         }
@@ -212,6 +228,7 @@ impl RustIdeApp {
         if let Some(process) = self.process.take() {
             process.stop();
         }
+        self.lsp.stop();
 
         self.clear_output();
         self.file_tree.clear();
@@ -257,6 +274,8 @@ impl RustIdeApp {
         if doc.dirty {
             self.pending_action = Some(PendingAction::CloseTab(idx));
         } else {
+            let path = doc.path.clone();
+            self.lsp.did_close(&path);
             self.editor.close(idx);
         }
     }
@@ -294,6 +313,10 @@ impl RustIdeApp {
         match Self::decode_text(bytes) {
             Ok(content) => {
                 let disk_modified = fs::metadata(&path).and_then(|m| m.modified()).ok();
+                let root = self.lsp_root(&path);
+                if let Some(err) = self.lsp.did_open(&root, &path, &content) {
+                    self.push_output(OutputKind::Error, &format!("LSP: {err}\n"));
+                }
                 self.editor.open_or_activate(path, content, disk_modified);
             }
             Err(reason) => {
@@ -614,13 +637,8 @@ impl RustIdeApp {
         }
     }
 
-    fn status_bar_ui(&self, ui: &mut egui::Ui) {
-        ui.horizontal(|ui| {
-            let Some(doc) = self.editor.active_doc() else {
-                ui.label("Nenhum arquivo aberto");
-                return;
-            };
-
+    fn status_bar_ui(&mut self, ui: &mut egui::Ui) {
+        let active = self.editor.active_doc().map(|doc| {
             let editor_id = Self::editor_id(&doc.path);
             let (line, column, selected) = egui::TextEdit::load_state(ui.ctx(), editor_id)
                 .and_then(|state| state.cursor.char_range())
@@ -632,24 +650,65 @@ impl RustIdeApp {
                     (line, column, end.saturating_sub(start))
                 })
                 .unwrap_or((1, 1, 0));
+            (
+                doc.path.clone(),
+                doc.text.starts_with('\u{feff}'),
+                Self::detect_line_ending(&doc.text),
+                doc.dirty,
+                (line, column, selected),
+            )
+        });
 
+        let Some((path, bom, line_ending, dirty, (line, column, selected))) = active else {
+            ui.horizontal(|ui| {
+                ui.label("Nenhum arquivo aberto");
+                ui.separator();
+                ui.label(format!("LSP: {}", self.lsp.status()));
+            });
+            return;
+        };
+
+        ui.horizontal(|ui| {
             ui.label(format!("Linha {line}, Coluna {column}"));
             if selected > 0 {
                 ui.separator();
                 ui.label(format!("{selected} selecionado(s)"));
             }
             ui.separator();
-            if doc.text.starts_with('\u{feff}') {
-                ui.label("UTF-8 (BOM)");
-            } else {
-                ui.label("UTF-8");
-            }
+            ui.label(if bom { "UTF-8 (BOM)" } else { "UTF-8" });
             ui.separator();
-            ui.label(Self::detect_line_ending(&doc.text));
+            ui.label(line_ending);
 
-            if doc.dirty {
+            if dirty {
                 ui.separator();
                 ui.label("Modificado");
+            }
+
+            ui.separator();
+            ui.label(format!("LSP: {}", self.lsp.status()));
+
+            let (errors, warnings) = self
+                .lsp
+                .diagnostics()
+                .get(&path)
+                .map(|items| {
+                    let mut errors = 0usize;
+                    let mut warnings = 0usize;
+                    for item in items {
+                        match item.severity {
+                            lsp::DiagnosticSeverity::Error => errors += 1,
+                            lsp::DiagnosticSeverity::Warning => warnings += 1,
+                            _ => {}
+                        }
+                    }
+                    (errors, warnings)
+                })
+                .unwrap_or((0, 0));
+
+            ui.separator();
+            let label = format!("{errors} erro(s), {warnings} aviso(s)");
+            if ui.selectable_label(false, label).clicked() {
+                self.show_diagnostics = true;
             }
         });
     }
@@ -666,6 +725,9 @@ impl RustIdeApp {
                 ctrl && i.modifiers.shift && i.key_pressed(egui::Key::F),
             )
         });
+        // Consome os atalhos do LSP para não inserir espaço no editor.
+        let ctrl_space = ctx.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, egui::Key::Space));
+        let f12 = ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::F12));
 
         if ctrl_o {
             self.open_folder();
@@ -684,6 +746,12 @@ impl RustIdeApp {
         }
         if ctrl_shift_f {
             self.project_search.open = true;
+        }
+        if ctrl_space {
+            self.request_completion(ctx);
+        }
+        if f12 {
+            self.request_definition(ctx);
         }
     }
 
@@ -862,6 +930,276 @@ impl RustIdeApp {
         if let Some((path, line, column)) = jump {
             self.pending_jump = Some((path.clone(), line, column));
             self.request_open_file(path);
+        }
+    }
+
+    fn lsp_root(&self, path: &Path) -> PathBuf {
+        self.workspace_dir
+            .clone()
+            .or_else(|| path.parent().map(Path::to_path_buf))
+            .unwrap_or_else(|| PathBuf::from("."))
+    }
+
+    /// Lê o cursor do editor ativo como (caminho, texto, índice de caractere).
+    fn active_cursor_info(&self, ctx: &egui::Context) -> Option<(PathBuf, String, usize)> {
+        let doc = self.editor.active_doc()?;
+        let editor_id = Self::editor_id(&doc.path);
+        let char_index = egui::TextEdit::load_state(ctx, editor_id)
+            .and_then(|state| state.cursor.char_range())
+            .map(|range| range.as_sorted_char_range().start.0)
+            .unwrap_or(0);
+        Some((doc.path.clone(), doc.text.clone(), char_index))
+    }
+
+    fn request_completion(&mut self, ctx: &egui::Context) {
+        let Some((path, text, cursor)) = self.active_cursor_info(ctx) else {
+            self.push_output(
+                OutputKind::Info,
+                "Abra um arquivo C/C++ para usar completion.\n",
+            );
+            return;
+        };
+        if !lsp::is_c_family(&path) {
+            self.push_output(
+                OutputKind::Info,
+                "Completion via clangd disponível apenas para arquivos C/C++.\n",
+            );
+            return;
+        }
+
+        let root = self.lsp_root(&path);
+        if let Some(err) = self.lsp.did_open(&root, &path, &text) {
+            self.push_output(OutputKind::Error, &format!("LSP: {err}\n"));
+            return;
+        }
+        let (line, character) = lsp::char_index_to_position(&text, cursor);
+        self.lsp.complete(&path, line, character);
+        self.completion.items.clear();
+        self.completion.open = true;
+    }
+
+    fn request_definition(&mut self, ctx: &egui::Context) {
+        let Some((path, text, cursor)) = self.active_cursor_info(ctx) else {
+            self.push_output(
+                OutputKind::Info,
+                "Abra um arquivo C/C++ para ir à definição.\n",
+            );
+            return;
+        };
+        if !lsp::is_c_family(&path) {
+            self.push_output(
+                OutputKind::Info,
+                "Ir para definição via clangd disponível apenas para C/C++.\n",
+            );
+            return;
+        }
+
+        let root = self.lsp_root(&path);
+        if let Some(err) = self.lsp.did_open(&root, &path, &text) {
+            self.push_output(OutputKind::Error, &format!("LSP: {err}\n"));
+            return;
+        }
+        let (line, character) = lsp::char_index_to_position(&text, cursor);
+        self.lsp.definition(&path, line, character);
+        self.push_output(OutputKind::Info, "Buscando definição no clangd...\n");
+    }
+
+    fn jump_to_position(&mut self, path: PathBuf, line: usize, character: usize) {
+        let text = match self.editor.documents.iter().find(|doc| doc.path == path) {
+            Some(doc) => doc.text.clone(),
+            None => match fs::read_to_string(&path) {
+                Ok(text) => text,
+                Err(err) => {
+                    self.push_output(
+                        OutputKind::Error,
+                        &format!("Erro ao abrir {}: {err}\n", path.display()),
+                    );
+                    return;
+                }
+            },
+        };
+
+        let char_index = lsp::position_to_char_index(&text, line, character);
+        let (line, column) = Self::cursor_line_col(&text, char_index);
+        self.pending_jump = Some((path.clone(), line, column));
+        self.request_open_file(path);
+    }
+
+    fn poll_lsp(&mut self) {
+        for update in self.lsp.poll() {
+            match update {
+                LspUpdate::Completion(items) => {
+                    let empty = items.is_empty();
+                    self.completion.items = items;
+                    self.completion.open = !self.completion.items.is_empty();
+                    if empty {
+                        self.push_output(OutputKind::Info, "clangd: nenhuma sugestão.\n");
+                    }
+                }
+                LspUpdate::Definition(locations) => {
+                    if let Some(location) = locations.into_iter().next() {
+                        self.jump_to_position(location.path, location.line, location.character);
+                    } else {
+                        self.push_output(OutputKind::Info, "Definição não encontrada.\n");
+                    }
+                }
+                LspUpdate::Error(err) => {
+                    self.push_output(OutputKind::Error, &format!("LSP: {err}\n"));
+                }
+            }
+        }
+    }
+
+    fn word_prefix_start(chars: &[char], cursor: usize) -> usize {
+        let mut start = cursor.min(chars.len());
+        while start > 0 {
+            let ch = chars[start - 1];
+            if ch.is_alphanumeric() || ch == '_' {
+                start -= 1;
+            } else {
+                break;
+            }
+        }
+        start
+    }
+
+    fn insert_completion(&mut self, ctx: &egui::Context, insert_text: &str) {
+        let Some(idx) = self.editor.active else {
+            return;
+        };
+        let Some(doc) = self.editor.documents.get(idx) else {
+            return;
+        };
+        let path = doc.path.clone();
+        let editor_id = Self::editor_id(&path);
+        let cursor = egui::TextEdit::load_state(ctx, editor_id)
+            .and_then(|state| state.cursor.char_range())
+            .map(|range| range.as_sorted_char_range().start.0)
+            .unwrap_or_else(|| doc.text.chars().count());
+
+        let mut chars: Vec<char> = doc.text.chars().collect();
+        let start = Self::word_prefix_start(&chars, cursor);
+        let end = cursor.min(chars.len());
+        chars.splice(start..end, insert_text.chars());
+        let new_text: String = chars.into_iter().collect();
+        let new_cursor = start + insert_text.chars().count();
+
+        let text_for_lsp = if let Some(doc) = self.editor.documents.get_mut(idx) {
+            doc.text = new_text;
+            doc.dirty = true;
+            doc.text.clone()
+        } else {
+            return;
+        };
+        self.lsp.did_change(&path, &text_for_lsp);
+
+        if let Some(mut state) = egui::TextEdit::load_state(ctx, editor_id) {
+            let range = egui::text::CCursorRange::two(
+                egui::text::CCursor::new(new_cursor),
+                egui::text::CCursor::new(new_cursor),
+            );
+            state.cursor.set_char_range(Some(range));
+            state.store(ctx, editor_id);
+        }
+    }
+
+    fn show_completion_window(&mut self, ctx: &egui::Context) {
+        if !self.completion.open {
+            return;
+        }
+
+        let mut open = self.completion.open;
+        let mut insert: Option<String> = None;
+        egui::Window::new("Completar (clangd)")
+            .id(egui::Id::unique("lsp_completion_window"))
+            .open(&mut open)
+            .default_size([540.0, 320.0])
+            .resizable(true)
+            .show(ctx, |ui| {
+                if self.completion.items.is_empty() {
+                    ui.horizontal(|ui| {
+                        ui.spinner();
+                        ui.label("Consultando clangd...");
+                    });
+                    return;
+                }
+
+                ui.label(format!(
+                    "{} sugestão(ões) — clique para inserir",
+                    self.completion.items.len()
+                ));
+                ui.separator();
+                egui::ScrollArea::vertical()
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        for item in &self.completion.items {
+                            let text = if item.detail.is_empty() {
+                                item.label.clone()
+                            } else {
+                                format!("{}    {}", item.label, item.detail)
+                            };
+                            if ui.selectable_label(false, text).clicked() {
+                                insert = Some(item.insert_text.clone());
+                            }
+                        }
+                    });
+            });
+
+        self.completion.open = open;
+        if let Some(text) = insert {
+            self.insert_completion(ctx, &text);
+            self.completion.open = false;
+        }
+    }
+
+    fn show_diagnostics_window(&mut self, ctx: &egui::Context) {
+        if !self.show_diagnostics {
+            return;
+        }
+
+        let mut open = self.show_diagnostics;
+        let mut jump: Option<(PathBuf, usize, usize)> = None;
+        egui::Window::new("Diagnósticos (clangd)")
+            .id(egui::Id::unique("lsp_diagnostics_window"))
+            .open(&mut open)
+            .default_size([760.0, 360.0])
+            .show(ctx, |ui| {
+                let diagnostics = self.lsp.diagnostics();
+                if diagnostics.is_empty() {
+                    ui.label(
+                        "Nenhum diagnóstico publicado. Abra um arquivo C/C++ para o clangd analisar.",
+                    );
+                    return;
+                }
+
+                egui::ScrollArea::vertical()
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        for (path, items) in diagnostics {
+                            ui.label(egui::RichText::new(path.display().to_string()).strong());
+                            if items.is_empty() {
+                                ui.label("  (sem problemas)");
+                            }
+                            for item in items {
+                                let text = format!(
+                                    "  {}:{} [{}] {}",
+                                    item.line + 1,
+                                    item.character + 1,
+                                    item.severity.label(),
+                                    item.message
+                                );
+                                if ui.selectable_label(false, text).clicked() {
+                                    jump = Some((path.clone(), item.line, item.character));
+                                }
+                            }
+                            ui.separator();
+                        }
+                    });
+            });
+
+        self.show_diagnostics = open;
+        if let Some((path, line, character)) = jump {
+            self.jump_to_position(path, line, character);
         }
     }
 
@@ -1060,10 +1398,18 @@ impl RustIdeApp {
             );
             return;
         }
+        let text = doc.text.clone();
+        self.lsp.did_close(&old_path);
         match fs::rename(&old_path, &new_path) {
             Ok(()) => {
                 if let Some(doc) = self.editor.documents.get_mut(idx) {
                     doc.path = new_path.clone();
+                }
+                if lsp::is_c_family(&new_path) {
+                    let root = self.lsp_root(&new_path);
+                    if let Some(err) = self.lsp.did_open(&root, &new_path, &text) {
+                        self.push_output(OutputKind::Error, &format!("LSP: {err}\n"));
+                    }
                 }
                 self.file_dialog = None;
                 self.refresh_file_tree();
@@ -1087,6 +1433,7 @@ impl RustIdeApp {
         let path = doc.path.clone();
         match fs::remove_file(&path) {
             Ok(()) => {
+                self.lsp.did_close(&path);
                 self.editor.close(idx);
                 self.file_dialog = None;
                 self.refresh_file_tree();
@@ -1104,6 +1451,7 @@ impl RustIdeApp {
         match fs::read_to_string(&path) {
             Ok(content) => {
                 let disk_modified = fs::metadata(&path).and_then(|m| m.modified()).ok();
+                self.lsp.did_change(&path, &content);
                 if let Some(doc) = self.editor.documents.get_mut(idx) {
                     doc.text = content;
                     doc.dirty = false;
@@ -1294,7 +1642,13 @@ impl eframe::App for RustIdeApp {
             ctx.request_repaint_after(Duration::from_millis(30));
         }
 
+        self.poll_lsp();
+        if self.lsp.is_running() {
+            ctx.request_repaint_after(Duration::from_millis(100));
+        }
+
         if self.close_confirmed {
+            self.lsp.stop();
             self.persist_state();
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             return;
@@ -1361,6 +1715,32 @@ impl eframe::App for RustIdeApp {
                     }
                     if ui.button("Buscar no projeto (Ctrl+Shift+F)").clicked() {
                         self.project_search.open = true;
+                        ui.close();
+                    }
+                });
+
+                ui.menu_button("LSP", |ui| {
+                    if ui.button("Completar (Ctrl+Espaço)").clicked() {
+                        let ctx = ui.ctx().clone();
+                        self.request_completion(&ctx);
+                        ui.close();
+                    }
+                    if ui.button("Ir para definição (F12)").clicked() {
+                        let ctx = ui.ctx().clone();
+                        self.request_definition(&ctx);
+                        ui.close();
+                    }
+                    ui.separator();
+                    if ui.button("Diagnósticos").clicked() {
+                        self.show_diagnostics = true;
+                        ui.close();
+                    }
+                    if ui.button("Reiniciar clangd").clicked() {
+                        self.lsp.stop();
+                        self.push_output(
+                            OutputKind::Info,
+                            "clangd encerrado; será iniciado ao abrir um arquivo C/C++.\n",
+                        );
                         ui.close();
                     }
                 });
@@ -1589,6 +1969,7 @@ impl eframe::App for RustIdeApp {
                             .show(ui);
                         if output.response.changed() {
                             doc.dirty = true;
+                            self.lsp.did_change(&doc.path, &doc.text);
                         }
 
                         if let Some((line, col)) = jump_here {
@@ -1688,6 +2069,8 @@ impl eframe::App for RustIdeApp {
             });
         });
 
+        self.show_completion_window(ui.ctx());
+        self.show_diagnostics_window(ui.ctx());
         self.show_project_search_window(ui.ctx());
         self.show_file_dialog_modal(ui.ctx());
         self.show_pending_action_modal(ui.ctx());
@@ -1780,6 +2163,16 @@ mod tests {
         );
 
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn word_prefix_start_walks_back_identifier() {
+        let chars: Vec<char> = "foo bar_baz".chars().collect();
+        assert_eq!(RustIdeApp::word_prefix_start(&chars, 3), 0);
+        assert_eq!(RustIdeApp::word_prefix_start(&chars, 7), 4);
+        assert_eq!(RustIdeApp::word_prefix_start(&chars, 11), 4);
+        assert_eq!(RustIdeApp::word_prefix_start(&chars, 0), 0);
+        assert_eq!(RustIdeApp::word_prefix_start(&chars, 999), 4);
     }
 
     #[test]

@@ -1,9 +1,9 @@
 # Progresso — RustIDE
 
 > Arquivo de acompanhamento do desenvolvimento. Atualizado ao final de cada etapa concluída.
-> **Última atualização:** 2026-12-02 12:28
-> **Fase atual:** P2 concluído — M18–M28 concluídos
-> **Próxima ação:** M29 (P3) — integração com `clangd` (LSP).
+> **Última atualização:** 2026-12-02 13:05
+> **Fase atual:** P3 em andamento — M29 concluído
+> **Próxima ação:** M30 (P3) — debug via DAP (`gdb`/`lldb`).
 
 ---
 
@@ -47,6 +47,18 @@
 - [x] **M26** — Tema, tamanho de fonte e preferências
 - [x] **M27** — Tratar arquivos não UTF-8 e binários com aviso claro
 - [x] **M28** — Hook de pre-commit local com fmt, clippy e testes
+
+---
+
+## P3 — IDE de verdade
+
+- [x] **M29** — Integração com `clangd` (LSP): diagnósticos, completion e ir para definição
+- [ ] **M30** — Debug via DAP (`gdb`/`lldb`)
+- [ ] **M31** — Modelo de projeto/workspace com configurações de build salvas
+- [ ] **M32** — Terminal integrado
+- [ ] **M33** — Sistema de plugins
+- [ ] **M34** — Avaliar limites do editor do egui com arquivos grandes
+- [ ] **M35** — Validar caminhos ao abrir e salvar arquivos
 
 ---
 
@@ -281,6 +293,19 @@
 - Documentada a ativação em clones novos no README.
 - Verificação: hook executado manualmente com sucesso; 19 testes passando.
 
+### 2026-12-02 13:05 — M29 concluído
+
+- Novo módulo `lsp` com cliente JSON-RPC 2.0 sobre stdio, framing `Content-Length` e thread de leitura.
+- `clangd` iniciado sob demanda no primeiro arquivo C/C++, usando a pasta aberta como `rootUri`.
+- Sincronização de documentos via `didOpen`/`didChange` (texto completo)/`didClose`, com fila até o `initialized`.
+- Diagnósticos publicados pelo clangd exibidos na barra de status (erros/avisos do arquivo ativo) e na janela `LSP → Diagnósticos` (clique salta para a linha).
+- Completion por `Ctrl+Espaço`/menu, em janela com as sugestões; clicar insere o texto no cursor.
+- Ir para definição por `F12`/menu, abrindo o arquivo de destino e posicionando o cursor (conversão UTF-16 → índice de caracteres).
+- Encerramento do clangd ao trocar de pasta, fechar aba, excluir/renomear arquivo e fechar a IDE.
+- Dependências novas: `serde_json` e `url`.
+- Testes: 27 unitários + 2 de integração ignorados por padrão (`clangd_publishes_diagnostics`, `clangd_completes_and_resolves_definition`), ambos validados com clangd 18.1.3.
+- Verificação: `cargo fmt --check` OK, `cargo clippy --workspace --all-targets -- -D warnings` OK, `cargo test --workspace` com 27 testes passando.
+
 ---
 
 ## Decisões
@@ -289,14 +314,15 @@
 - Identidade git local configurada: `Gabriel <gabriel@localhost>` (pode ser ajustada depois).
 - `target/` permanece fora do repositório por ser cache regenerável.
 - Hook de pre-commit versionado em `.githooks/` e ativado com `core.hooksPath`, sem depender de CI externo.
+- LSP usa `clangd` externo via JSON-RPC sobre stdio, sem embutir um servidor de linguagem; `clangd` é opcional e sua ausência não impede o restante da IDE.
 
 ---
 
 ## Próximos passos (P3)
 
-1. M29 — integração com `clangd` (LSP): diagnósticos, completion e ir para definição.
-2. M30 — debug via DAP (`gdb`/`lldb`).
-3. M31 — modelo de projeto/workspace com configurações de build salvas.
+1. M30 — debug via DAP (`gdb`/`lldb`).
+2. M31 — modelo de projeto/workspace com configurações de build salvas.
+3. M32 — terminal integrado.
 
 ---
 

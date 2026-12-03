@@ -48,12 +48,12 @@ O projeto é um workspace com um único crate: `crates/rustide-ui`.
 |---|---|
 | Compilação (`cargo check`) | ✅ OK |
 | Clippy | ✅ sem avisos |
-| Testes | ✅ 9 testes unitários (app, editor, fs, process) |
+| Testes | ✅ 29 testes (27 unitários + 2 de integração com clangd, ignorados por padrão) |
 | Formatação (`cargo fmt --check`) | ✅ OK (sem diferenças) |
 | Versionamento | ✅ git local, branch `main`, sem remote |
 | Binário debug | ✅ atualizado em 02/12/2026 |
 | Tamanho de `target/` | 4,0 GB (cache de build, regenerável) |
-| Código-fonte | 2941 linhas em 7 módulos Rust (`app`, `editor`, `fs`, `highlight`, `persist`, `process`, `main`) |
+| Código-fonte | 4331 linhas em 8 módulos Rust (`app`, `editor`, `fs`, `highlight`, `lsp`, `persist`, `process`, `main`) |
 | Documentação | este README + `PROGRESSO.md` |
 
 > O binário `target/debug/rustide-ui` foi recompilado em 02/12/2026 04:16 e reflete o fonte atual.
@@ -74,13 +74,14 @@ rustide/
 ├── README.md
 └── crates/
     └── rustide-ui/
-        ├── Cargo.toml         # eframe + rfd + libc
+        ├── Cargo.toml         # eframe + rfd + libc + serde_json + url
         └── src/
             ├── main.rs        # entrada da aplicação
             ├── app.rs         # estado, saída e UI
             ├── editor.rs      # estado do editor
             ├── fs.rs          # árvore de arquivos
             ├── highlight.rs   # destaque de sintaxe
+            ├── lsp.rs         # cliente clangd (JSON-RPC sobre stdio)
             ├── persist.rs     # estado entre execuções
             └── process.rs     # execução assíncrona de comandos
 ```
@@ -153,6 +154,20 @@ rustide/
 - As preferências são aplicadas imediatamente e restauradas ao iniciar.
 - O tamanho de fonte afeta editor, saída e demais textos da interface.
 
+### 4.9 Integração LSP com clangd
+
+- Inicia o `clangd` sob demanda ao abrir o primeiro arquivo C/C++ da pasta aberta.
+- Transporte JSON-RPC 2.0 sobre `stdin`/`stdout`, com framing `Content-Length`, thread de leitura e canal `mpsc` para a UI.
+- Sincronização de documentos com `didOpen`, `didChange` (texto completo) e `didClose`.
+- **Diagnósticos** publicados pelo clangd aparecem na barra de status (erros/avisos do arquivo ativo) e na janela `LSP → Diagnósticos`, com clique para pular até a linha.
+- **Completion:** `Ctrl+Espaço` ou `LSP → Completar` abre uma janela com as sugestões do clangd; clicar em uma sugestão insere o texto no cursor.
+- **Ir para definição:** `F12` ou `LSP → Ir para definição` abre o arquivo de destino e posiciona o cursor.
+- `LSP → Reiniciar clangd` encerra o processo; ele volta a iniciar ao abrir/editar um arquivo C/C++.
+- Ao trocar de pasta, fechar abas ou encerrar a IDE, os documentos são fechados e o processo é finalizado.
+- Se o `clangd` não estiver instalado, a falha é exibida no painel de saída sem derrubar a aplicação.
+
+Para habilitar, instale o clangd (por exemplo, `sudo apt install clangd`). Sem ele, os demais recursos continuam funcionando.
+
 ---
 
 ## 5. Pontos fortes
@@ -161,7 +176,7 @@ rustide/
 2. **Código modularizado:** aplicação separada em `app`, `editor`, `fs` e `process`, facilitando manutenção e testes.
 3. **Stack moderna:** Rust edition 2024, `eframe`/`egui` 0.37.
 4. **Segurança de memória do Rust:** sem gerenciamento manual de memória; há apenas um `unsafe` pontual e isolado para enviar sinal ao grupo de processos.
-5. **Poucas dependências diretas:** `eframe`, `rfd` e `libc`.
+5. **Poucas dependências diretas:** `eframe`, `rfd`, `libc`, `serde_json` e `url`.
 6. **Compilação incremental rápida:** `cargo check`/`clippy` terminam em poucos segundos com o cache atual.
 7. **Clippy limpo:** nenhum aviso no estado atual.
 8. **Layout já próximo de uma IDE:** menu, árvore, editor e console separados.
@@ -178,7 +193,7 @@ rustide/
 
 - Árvore de diretórios recursiva sem ações de refresh, renomear, excluir ou criar arquivos.
 - Destaque de sintaxe simples (C/C++/Rust) via tokenizer próprio; pode evoluir para syntect/tree-sitter.
-- Sem LSP (`clangd`), autocomplete, ir para definição ou diagnósticos.
+- LSP limitado a `clangd` e aos recursos de diagnósticos, completion e ir para definição; ainda não há hover, assinatura de funções, renomear símbolo ou code actions.
 - Sem DAP/debug (breakpoints, step, variáveis).
 - Busca no projeto é textual simples (sem regex/replace em lote).
 - Sem “Novo projeto”. (Operações básicas de arquivo já existem: novo, salvar como, renomear, excluir.)
@@ -189,7 +204,7 @@ rustide/
 
 ### 6.2 UX e edição
 
-- Atalhos implementados: `Ctrl+O` (abrir pasta), `Ctrl+S` (salvar), `Ctrl+W` (fechar aba), `Ctrl+F` (buscar), `Ctrl+Shift+F` (buscar no projeto), `Ctrl+Enter` (executar comando).
+- Atalhos implementados: `Ctrl+O` (abrir pasta), `Ctrl+S` (salvar), `Ctrl+W` (fechar aba), `Ctrl+F` (buscar), `Ctrl+Shift+F` (buscar no projeto), `Ctrl+Enter` (executar comando), `Ctrl+Espaço` (completion via clangd) e `F12` (ir para definição).
 - Preferências cobrem tema e tamanho de fonte; ainda não há escolha de família de fonte, espaçamento ou layout.
 - Editor do egui ainda é limitado para uso intenso: seleção, IME, acessibilidade e arquivos grandes não têm o mesmo nível de maturidade de editores dedicados.
 
@@ -209,7 +224,7 @@ rustide/
 
 ### 6.5 Engenharia e processo
 
-- **Cobertura de testes ainda limitada:** 19 testes unitários; não há testes de UI e integração end-to-end.
+- **Cobertura de testes ainda limitada:** 27 testes unitários + 2 de integração com clangd (ignorados por padrão); não há testes de UI automatizados.
 - Hook de pre-commit local roda `fmt`, Clippy e testes antes de cada commit; ainda não há CI externo.
 - Histórico git ainda curto: primeiro commit em 02/12/2026; sem remote por decisão.
 - README e planilha de melhorias precisam ser mantidos sincronizados com o código.
@@ -271,7 +286,7 @@ rustide/
 
 ### Prioridade 3 — IDE de verdade
 
-- [ ] Integração com `clangd` (LSP): diagnósticos, completion, go-to-definition.
+- [x] Integração com `clangd` (LSP): diagnósticos, completion, go-to-definition.
 - [ ] Integração DAP para debug (provavelmente via `gdb`/`lldb`).
 - [ ] Modelo de projeto/workspace com configurações de build.
 - [ ] Sistema de plugins.
@@ -280,7 +295,7 @@ rustide/
 
 ## 9. Como compilar e rodar
 
-Pré-requisitos: Rust instalado (`rustup`), ambiente gráfico (X11/Wayland) e as dependências de sistema do egui/eframe.
+Pré-requisitos: Rust instalado (`rustup`), ambiente gráfico (X11/Wayland) e as dependências de sistema do egui/eframe. Para os recursos de LSP, é necessário ter o `clangd` no `PATH` (Ubuntu: `sudo apt install clangd`).
 
 ```bash
 cd ~/rustide
@@ -333,6 +348,8 @@ git config core.hooksPath .githooks
 | 02/12/2026 | M13 concluído: árvore de diretórios recursiva com expandir/colapsar e carregamento preguiçoso. |
 | 02/12/2026 | M14–M16 concluídos: erros de leitura visíveis, modularização em `app/editor/fs/process` e 7 testes. |
 | 02/12/2026 | M17 concluído: abas para múltiplos arquivos abertos, cada um com estado de modificado. |
+| 02/12/2026 | P2 concluído: destaque de sintaxe, busca no arquivo/projeto, barra de status, persistência, preferências, aviso para binários/não UTF-8 e hook de pre-commit. |
+| 02/12/2026 | M29 concluído: integração com clangd via LSP (diagnósticos, completion com `Ctrl+Espaço` e ir para definição com `F12`). |
 
 ---
 

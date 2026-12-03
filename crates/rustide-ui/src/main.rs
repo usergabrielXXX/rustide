@@ -2,6 +2,7 @@ mod app;
 mod editor;
 mod fs;
 mod highlight;
+mod lsp;
 mod persist;
 mod process;
 

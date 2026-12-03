@@ -8,3 +8,5 @@ license.workspace = true
 eframe = "0.37.0"
 libc = "0.2"
 rfd = "0.18.0"
+serde_json = "1"
+url = "2"
