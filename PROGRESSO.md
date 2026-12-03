@@ -1,9 +1,9 @@
 # Progresso — RustIDE
 
 > Arquivo de acompanhamento do desenvolvimento. Atualizado ao final de cada etapa concluída.
-> **Última atualização:** 2026-12-02 12:15
-> **Fase atual:** P2 em andamento — M18–M27 concluídos
-> **Próxima ação:** M28 — hook de pre-commit local com fmt, clippy e testes.
+> **Última atualização:** 2026-12-02 12:28
+> **Fase atual:** P2 concluído — M18–M28 concluídos
+> **Próxima ação:** M29 (P3) — integração com `clangd` (LSP).
 
 ---
 
@@ -46,7 +46,7 @@
 - [x] **M25** — Persistir última pasta, comandos e histórico de comandos
 - [x] **M26** — Tema, tamanho de fonte e preferências
 - [x] **M27** — Tratar arquivos não UTF-8 e binários com aviso claro
-- [ ] **M28** — Hook de pre-commit local com fmt, clippy e testes
+- [x] **M28** — Hook de pre-commit local com fmt, clippy e testes
 
 ---
 
@@ -273,6 +273,14 @@
 - Adicionados testes de classificação e de abertura de binário.
 - Verificação: `cargo fmt --check` OK, `cargo clippy --workspace --all-targets -- -D warnings` OK, `cargo test --workspace` com 19 testes passando.
 
+### 2026-12-02 12:28 — M28 concluído
+
+- Adicionado `.githooks/pre-commit` versionado, executando `cargo fmt --check`, Clippy com `-D warnings` e testes.
+- Hook ativado neste clone via `git config core.hooksPath .githooks`.
+- Teste negativo confirmado: commit com arquivo mal formatado foi recusado (exit 1, nenhum commit criado).
+- Documentada a ativação em clones novos no README.
+- Verificação: hook executado manualmente com sucesso; 19 testes passando.
+
 ---
 
 ## Decisões
@@ -280,13 +288,15 @@
 - Versionamento **somente local**; nenhum remote foi configurado.
 - Identidade git local configurada: `Gabriel <gabriel@localhost>` (pode ser ajustada depois).
 - `target/` permanece fora do repositório por ser cache regenerável.
+- Hook de pre-commit versionado em `.githooks/` e ativado com `core.hooksPath`, sem depender de CI externo.
 
 ---
 
-## Próximos passos (P1)
+## Próximos passos (P3)
 
-1. M16 — ampliar testes unitários (filesystem/app/output).
-2. M17 — abas para múltiplos arquivos abertos.
+1. M29 — integração com `clangd` (LSP): diagnósticos, completion e ir para definição.
+2. M30 — debug via DAP (`gdb`/`lldb`).
+3. M31 — modelo de projeto/workspace com configurações de build salvas.
 
 ---
 
@@ -294,6 +304,7 @@
 
 ```bash
 cd ~/rustide
+git config core.hooksPath .githooks   # se ainda não estiver ativo
 git status
 cargo check --workspace
 cargo clippy --workspace --all-targets

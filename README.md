@@ -69,6 +69,8 @@ rustide/
 ├── Cargo.toml                 # workspace
 ├── Cargo.lock
 ├── .gitignore                 # ignora /target
+├── .githooks/
+│   └── pre-commit             # fmt + clippy + testes
 ├── README.md
 └── crates/
     └── rustide-ui/
@@ -207,8 +209,8 @@ rustide/
 
 ### 6.5 Engenharia e processo
 
-- **Cobertura de testes ainda limitada:** 9 testes unitários; não há testes de UI e integração end-to-end.
-- Sem CI nem hook de pre-commit; `fmt`, Clippy e testes ainda são executados manualmente.
+- **Cobertura de testes ainda limitada:** 19 testes unitários; não há testes de UI e integração end-to-end.
+- Hook de pre-commit local roda `fmt`, Clippy e testes antes de cada commit; ainda não há CI externo.
 - Histórico git ainda curto: primeiro commit em 02/12/2026; sem remote por decisão.
 - README e planilha de melhorias precisam ser mantidos sincronizados com o código.
 - Ainda falta ampliar cobertura de testes para filesystem/UI e cenários de integração.
@@ -265,6 +267,7 @@ rustide/
 - [x] Persistir última pasta/comandos.
 - [x] Tema, tamanho de fonte e preferências.
 - [x] Tratar arquivos não UTF-8 e binários com aviso claro.
+- [x] Hook de pre-commit local com fmt, clippy e testes.
 
 ### Prioridade 3 — IDE de verdade
 
@@ -296,6 +299,16 @@ cargo build --release -p rustide-ui
 ```
 
 O binário de desenvolvimento fica em `target/debug/rustide-ui`.
+
+### Hook de pre-commit
+
+O repositório versiona `.githooks/pre-commit`, que executa `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings` e `cargo test --workspace`. Se qualquer etapa falhar, o commit é recusado.
+
+Para ativar em um clone local:
+
+```bash
+git config core.hooksPath .githooks
+```
 
 ### Sobre o `target/`
 
