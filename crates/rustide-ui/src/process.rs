@@ -40,6 +40,10 @@ pub struct RunningProcess {
 
 impl RunningProcess {
     pub fn spawn(command: String, cwd: PathBuf) -> Self {
+        Self::spawn_with_env(command, cwd, Vec::new())
+    }
+
+    pub fn spawn_with_env(command: String, cwd: PathBuf, envs: Vec<(String, String)>) -> Self {
         let (sender, events) = mpsc::channel();
         let pid = Arc::new(AtomicU32::new(0));
         let stopping = Arc::new(AtomicBool::new(false));
@@ -52,6 +56,7 @@ impl RunningProcess {
                 .arg("-lc")
                 .arg(&command)
                 .current_dir(&cwd)
+                .envs(envs)
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped());
 

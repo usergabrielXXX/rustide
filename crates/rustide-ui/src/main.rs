@@ -5,6 +5,7 @@ mod fs;
 mod highlight;
 mod lsp;
 mod persist;
+mod plugin;
 mod process;
 mod terminal;
 

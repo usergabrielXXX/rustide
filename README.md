@@ -48,15 +48,15 @@ O projeto é um workspace com um único crate: `crates/rustide-ui`.
 |---|---|
 | Compilação (`cargo check`) | ✅ OK |
 | Clippy | ✅ sem avisos |
-| Testes | ✅ 48 testes (44 unitários + 4 de integração ignorados por padrão: 2 com clangd, 1 com gdb e 1 com PTY) |
+| Testes | ✅ 52 testes (48 unitários + 4 de integração ignorados por padrão: 2 com clangd, 1 com gdb e 1 com PTY) |
 | Formatação (`cargo fmt --check`) | ✅ OK (sem diferenças) |
 | Versionamento | ✅ git na branch `main`, com remote `origin` no GitHub |
 | Binário debug | ✅ atualizado em 02/12/2026 |
 | Tamanho de `target/` | 4,0 GB (cache de build, regenerável) |
-| Código-fonte | 8038 linhas em 10 módulos Rust (`app`, `dap`, `editor`, `fs`, `highlight`, `lsp`, `persist`, `process`, `terminal`, `main`) |
+| Código-fonte | 8398 linhas em 11 módulos Rust (`app`, `dap`, `editor`, `fs`, `highlight`, `lsp`, `persist`, `plugin`, `process`, `terminal`, `main`) |
 | Documentação | este README + `PROGRESSO.md` |
 
-> O binário `target/debug/rustide-ui` foi recompilado em 02/12/2026 22:51 e reflete o fonte atual.
+> O binário `target/debug/rustide-ui` foi recompilado em 03/12/2026 18:13 e reflete o fonte atual.
 
 ---
 
@@ -72,6 +72,8 @@ rustide/
 ├── .githooks/
 │   └── pre-commit             # fmt + clippy + testes
 ├── README.md
+├── plugins/
+│   └── hello.json             # plugin de exemplo
 └── crates/
     └── rustide-ui/
         ├── Cargo.toml         # eframe + rfd + libc + serde_json + url
@@ -84,6 +86,7 @@ rustide/
             ├── highlight.rs   # destaque de sintaxe
             ├── lsp.rs         # cliente clangd (JSON-RPC sobre stdio)
             ├── persist.rs     # estado entre execuções
+            ├── plugin.rs      # carregamento e execução de plugins
             ├── process.rs     # execução assíncrona de comandos
             └── terminal.rs    # terminal integrado (PTY + parser ANSI mínimo)
 ```
@@ -92,7 +95,7 @@ rustide/
 
 - Janela nativa de 1280×720 com `eframe::run_native`.
 - Layout em painéis:
-  - menu superior (`Arquivo`, `Buscar`, `Compilar`, `Executar`, `Depurar`, `LSP`, `Preferências`, `Ajuda`);
+  - menu superior (`Arquivo`, `Buscar`, `Compilar`, `Executar`, `Depurar`, `LSP`, `Plugins`, `Preferências`, `Ajuda`);
   - árvore de arquivos à esquerda (260 px, redimensionável);
   - editor central;
   - painel inferior com abas `Saída` e `Terminal` (220 px, redimensionável);
@@ -215,12 +218,21 @@ Para habilitar, instale o GDB 14+ (`sudo apt install gdb`) ou o `lldb-dap`. Sem 
 - Ao fechar a IDE ou trocar de pasta, o terminal é encerrado com `SIGHUP` no grupo de processos.
 - Quando o terminal está focado, os demais atalhos globais da IDE são ignorados (exceto `Ctrl++`/`Ctrl+-`), para não interferir no shell.
 
+### 4.13 Plugins
+
+- Menu `Plugins` lista plugins carregados e permite recarregar.
+- Manifestos JSON em `<workspace>/plugins/*.json`, `<workspace>/.rustide/plugins/*.json` e `~/.config/rustide/plugins/*.json`.
+- Formato mínimo: `name`, `command`; opcional `description`.
+- O comando roda via `bash -lc` no diretório do workspace/arquivo atual, com saída no painel `Saída`.
+- Variáveis de contexto disponíveis: `RUSTIDE_WORKSPACE`, `RUSTIDE_FILE`, `RUSTIDE_FILE_DIR`.
+- Exemplo incluído no repositório: `plugins/hello.json`.
+
 ---
 
 ## 5. Pontos fortes
 
 1. **MVP realmente funcional:** abre pasta, edita, salva e executa comandos.
-2. **Código modularizado:** aplicação separada em `app`, `dap`, `editor`, `fs`, `highlight`, `lsp`, `persist`, `process` e `terminal`, facilitando manutenção e testes.
+2. **Código modularizado:** aplicação separada em `app`, `dap`, `editor`, `fs`, `highlight`, `lsp`, `persist`, `plugin`, `process` e `terminal`, facilitando manutenção e testes.
 3. **Stack moderna:** Rust edition 2024, `eframe`/`egui` 0.37.
 4. **Segurança de memória do Rust:** sem gerenciamento manual de memória; há apenas um `unsafe` pontual e isolado para enviar sinal ao grupo de processos.
 5. **Poucas dependências diretas:** `eframe`, `rfd`, `libc`, `serde_json` e `url`.
@@ -231,8 +243,9 @@ Para habilitar, instale o GDB 14+ (`sudo apt install gdb`) ou o `lldb-dap`. Sem 
 10. **Base boa para evoluir:** a estrutura atual permite adicionar árvore recursiva, abas, LSP, DAP e terminal sem reescrever tudo.
 11. **Depuração nativa via DAP:** breakpoints, step, pilha e variáveis funcionam com o `gdb` do sistema, sem embutir um depurador.
 12. **Terminal integrado de verdade:** PTY nativo com shell interativo, sem dependências novas, além de execução de programas e comandos no próprio terminal.
-13. **GitHub como remote:** histórico versionado localmente e publicado em `git@github.com:usergabrielXXX/rustide.git`.
-14. **Versionamento e formatação:** branch `main` sincronizada com `origin`, e código formatado com rustfmt.
+13. **Plugins simples por manifesto:** plugins externos JSON podem ser carregados e executados com contexto do editor.
+14. **GitHub como remote:** histórico versionado localmente e publicado em `git@github.com:usergabrielXXX/rustide.git`.
+15. **Versionamento e formatação:** branch `main` sincronizada com `origin`, e código formatado com rustfmt.
 
 ---
 
@@ -248,7 +261,7 @@ Para habilitar, instale o GDB 14+ (`sudo apt install gdb`) ou o `lldb-dap`. Sem 
 - Sem “Novo projeto”. (Operações básicas de arquivo já existem: novo, salvar como, renomear, excluir.)
 - Modelo de projeto/workspace parcial: há detecção de sistema de build e configurações de build salvas, mas ainda sem targets, perfis ou “Novo projeto”.
 - Terminal integrado cobre shell interativo e ANSI básico, mas ainda não interpreta cores, mouse ou aplicações de tela cheia (`vim`/`htop` podem renderizar de forma limitada).
-- Sem plugins/extensões.
+- Sistema de plugins ainda é simples: manifesto JSON + comando externo, sem API interna, eventos, UI customizada ou sandbox.
 - Barra de status mostra linha/coluna, seleção, encoding e fim de linha, mas ainda não permite alternar o fim de linha ou o encoding.
 
 ### 6.2 UX e edição
@@ -273,7 +286,7 @@ Para habilitar, instale o GDB 14+ (`sudo apt install gdb`) ou o `lldb-dap`. Sem 
 
 ### 6.5 Engenharia e processo
 
-- **Cobertura de testes ainda limitada:** 44 testes unitários + 4 de integração ignorados por padrão (2 com clangd, 1 com gdb e 1 com PTY); não há testes de UI automatizados.
+- **Cobertura de testes ainda limitada:** 48 testes unitários + 4 de integração ignorados por padrão (2 com clangd, 1 com gdb e 1 com PTY); não há testes de UI automatizados.
 - Hook de pre-commit local roda `fmt`, Clippy e testes antes de cada commit; ainda não há CI externo.
 - Histórico git ainda curto: primeiro commit em 02/12/2026; remote `origin` configurado no GitHub.
 - README e planilha de melhorias precisam ser mantidos sincronizados com o código.
@@ -339,7 +352,7 @@ Para habilitar, instale o GDB 14+ (`sudo apt install gdb`) ou o `lldb-dap`. Sem 
 - [x] Integração DAP para debug via `gdb`/`lldb`.
 - [x] Modelo de projeto/workspace com configurações de build salvas.
 - [x] Terminal integrado com PTY, execução de programas e zoom por teclado.
-- [ ] Sistema de plugins.
+- [x] Sistema de plugins.
 
 ---
 
@@ -403,6 +416,7 @@ git config core.hooksPath .githooks
 | 02/12/2026 | M31 concluído: compilação de projeto com detecção de CMake/Cargo/Meson/Make/Ninja, compilação de arquivo único, atalhos `Ctrl+B`/`Ctrl+Shift+B` e configurações de build nomeadas por pasta. |
 | 02/12/2026 | M30 concluído: depuração via DAP com `gdb`/`lldb`, breakpoints (`F9`), execução passo a passo (`F5`/`F10`/`F11`), pilha de chamadas e inspeção de variáveis. |
 | 02/12/2026 | M32 concluído: terminal integrado com PTY, execução de programas (`Ctrl+F5`), parser ANSI mínimo e zoom por `Ctrl++`/`Ctrl+-`. |
+| 03/12/2026 | M33 concluído: sistema de plugins por manifesto JSON, menu Plugins, contexto por variáveis de ambiente e plugin de exemplo. |
 | 02/12/2026 | Repositório publicado no GitHub em `git@github.com:usergabrielXXX/rustide.git`; branch `main` com tracking em `origin`. |
 
 ---

@@ -1,9 +1,9 @@
 # Progresso — RustIDE
 
 > Arquivo de acompanhamento do desenvolvimento. Atualizado ao final de cada etapa concluída.
-> **Última atualização:** 2026-12-02 22:51
-> **Fase atual:** P3 em andamento — M32 concluído
-> **Próxima ação:** M33 (P3) — sistema de plugins.
+> **Última atualização:** 2026-12-03 18:13
+> **Fase atual:** P3 em andamento — M33 concluído
+> **Próxima ação:** M34 (P3) — avaliar limites do editor do egui com arquivos grandes.
 
 ---
 
@@ -56,7 +56,7 @@
 - [x] **M30** — Debug via DAP (`gdb`/`lldb`)
 - [x] **M31** — Modelo de projeto/workspace com configurações de build salvas
 - [x] **M32** — Terminal integrado
-- [ ] **M33** — Sistema de plugins
+- [x] **M33** — Sistema de plugins
 - [ ] **M34** — Avaliar limites do editor do egui com arquivos grandes
 - [ ] **M35** — Validar caminhos ao abrir e salvar arquivos
 
@@ -354,6 +354,16 @@
 - Verificação: `cargo fmt --check` OK, `cargo clippy --workspace --all-targets -- -D warnings` OK, `cargo test --workspace` com 48 testes (44 passando + 4 ignorados); os 4 ignorados também passaram (`gdb`, 2× `clangd` e PTY).
 - Binário debug recompilado e aberto por 6 s sem panic (fechado pelo timeout).
 
+### 2026-12-03 18:13 — M33 concluído
+
+- Novo módulo `plugin` com manifesto JSON (`name`, `command`, `description` opcional).
+- Plugins carregados de `<workspace>/plugins/*.json`, `<workspace>/.rustide/plugins/*.json` e `~/.config/rustide/plugins/*.json`; avisos de manifestos inválidos vão para a saída.
+- Menu `Plugins` com recarregar, abrir pasta de plugins do usuário e execução de plugins carregados.
+- Execução via `RunningProcess::spawn_with_env`, com contexto em `RUSTIDE_WORKSPACE`, `RUSTIDE_FILE` e `RUSTIDE_FILE_DIR`; saída no painel `Saída`.
+- Plugin de exemplo incluído no repositório: `plugins/hello.json`.
+- Testes novos: carregamento de manifesto válido, rejeição de manifesto inválido, leitura de diretório com erros ausentes/JSON inválido e execução real de plugin de exemplo.
+- Verificação: `cargo fmt --all` OK, `cargo clippy --workspace --all-targets -- -D warnings` OK, `cargo test --workspace` com 52 testes (48 passando + 4 ignorados).
+
 ---
 
 ## Decisões
@@ -372,14 +382,14 @@
 - A execução de programas (`Ctrl+F5`) acontece no terminal integrado; o painel `Saída` continua reservado para comandos não interativos e mensagens da IDE.
 - Zoom passou a ser por teclado (`Ctrl++`/`Ctrl+-`), mantendo os botões no menu de preferências.
 - Atalhos globais são ignorados quando o terminal está focado, exceto o zoom; o objetivo é não interferir no shell.
+- Plugins são externos, baseados em manifesto JSON e execução de comando via shell; sem API interna/RPC, sem sandbox e sem UI customizada por plugin. O formato é intencionalmente simples para cumprir M33 com baixo risco.
 
 ---
 
 ## Próximos passos (P3)
 
-1. M33 — sistema de plugins.
-2. M34 — avaliar limites do editor do egui com arquivos grandes.
-3. M35 — validar caminhos ao abrir e salvar arquivos.
+1. M34 — avaliar limites do editor do egui com arquivos grandes.
+2. M35 — validar caminhos ao abrir e salvar arquivos.
 
 ---
 

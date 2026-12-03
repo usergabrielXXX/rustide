@@ -13,6 +13,7 @@ use crate::persist::{
     self, BuildConfig, MAX_BUILD_CONFIGS, MAX_FONT_SIZE, MAX_HISTORY, MIN_FONT_SIZE,
     PersistedState, Preferences, ThemeChoice,
 };
+use crate::plugin::{self, Plugin};
 use crate::process::{OutputKind, ProcessEvent, RunningProcess};
 use crate::terminal::Terminal;
 
@@ -132,6 +133,7 @@ pub struct RustIdeApp {
     show_diagnostics: bool,
     build_configs: Vec<BuildConfig>,
     build_config_dialog: Option<BuildConfigDialog>,
+    plugins: Vec<Plugin>,
     dap: DapClient,
     debug: DebugState,
     debug_breakpoints: BTreeMap<PathBuf, Vec<u32>>,
@@ -162,6 +164,8 @@ impl Default for RustIdeApp {
                     &format!("Última pasta não encontrada: {}\n", folder.display()),
                 );
             }
+        } else {
+            app.reload_plugins(false);
         }
 
         app.command = persisted.last_command;
@@ -193,6 +197,7 @@ impl RustIdeApp {
             show_diagnostics: false,
             build_configs: Vec::new(),
             build_config_dialog: None,
+            plugins: Vec::new(),
             dap: DapClient::default(),
             debug: DebugState::default(),
             debug_breakpoints: BTreeMap::new(),
@@ -319,6 +324,7 @@ impl RustIdeApp {
         for err in errors {
             self.push_output(OutputKind::Error, &format!("{err}\n"));
         }
+        self.reload_plugins(false);
     }
 
     fn refresh_file_tree(&mut self) {
@@ -659,6 +665,63 @@ impl RustIdeApp {
         self.persist_state();
         self.push_output(OutputKind::Command, &format!("$ {command}\n"));
         self.process = Some(RunningProcess::spawn(command, cwd));
+    }
+
+    fn reload_plugins(&mut self, report: bool) {
+        let load = plugin::load_plugins(self.workspace_dir.as_deref());
+        self.plugins = load.plugins;
+        if report {
+            self.push_output(
+                OutputKind::Info,
+                &format!("{} plugin(s) carregado(s).\n", self.plugins.len()),
+            );
+        }
+        for warning in load.warnings {
+            self.push_output(OutputKind::Error, &format!("Plugin: {warning}\n"));
+        }
+    }
+
+    fn run_plugin(&mut self, index: usize) {
+        if self.process.is_some() {
+            self.push_output(
+                OutputKind::Info,
+                "Já existe um comando em execução. Aguarde ou clique em Parar.\n",
+            );
+            return;
+        }
+        let Some(plugin) = self.plugins.get(index).cloned() else {
+            return;
+        };
+
+        let cwd = self
+            .workspace_dir
+            .clone()
+            .or_else(|| {
+                self.editor
+                    .active_path()
+                    .and_then(|path| path.parent().map(Path::to_path_buf))
+            })
+            .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+
+        let mut envs = Vec::new();
+        if let Some(workspace) = &self.workspace_dir {
+            envs.push((
+                "RUSTIDE_WORKSPACE".to_string(),
+                workspace.display().to_string(),
+            ));
+        }
+        if let Some(path) = self.editor.active_path() {
+            envs.push(("RUSTIDE_FILE".to_string(), path.display().to_string()));
+            if let Some(parent) = path.parent() {
+                envs.push(("RUSTIDE_FILE_DIR".to_string(), parent.display().to_string()));
+            }
+        }
+
+        self.push_output(
+            OutputKind::Command,
+            &format!("$ [plugin:{}] {}\n", plugin.name, plugin.command),
+        );
+        self.process = Some(RunningProcess::spawn_with_env(plugin.command, cwd, envs));
     }
 
     fn run_command(&mut self) {
@@ -3534,6 +3597,50 @@ impl eframe::App for RustIdeApp {
                             "clangd encerrado; será iniciado ao abrir um arquivo C/C++.\n",
                         );
                         ui.close();
+                    }
+                });
+
+                ui.menu_button("Plugins", |ui| {
+                    if ui.button("Recarregar plugins").clicked() {
+                        self.reload_plugins(true);
+                        ui.close();
+                    }
+                    if ui.button("Abrir pasta de plugins do usuário").clicked() {
+                        if let Some(dir) = plugin::user_plugin_dir() {
+                            if let Err(err) = std::fs::create_dir_all(&dir) {
+                                self.push_output(
+                                    OutputKind::Error,
+                                    &format!("Não foi possível criar {}: {err}\n", dir.display()),
+                                );
+                            } else {
+                                let _ = std::process::Command::new("xdg-open").arg(&dir).spawn();
+                                self.push_output(
+                                    OutputKind::Info,
+                                    &format!("Pasta de plugins: {}\n", dir.display()),
+                                );
+                            }
+                        }
+                        ui.close();
+                    }
+                    ui.separator();
+                    if self.plugins.is_empty() {
+                        ui.label("Nenhum plugin encontrado.");
+                        ui.label(
+                            "Coloque manifests .json em plugins/ ou ~/.config/rustide/plugins/",
+                        );
+                    } else {
+                        let plugins = self.plugins.clone();
+                        for (index, plugin) in plugins.iter().enumerate() {
+                            let label = if plugin.description.is_empty() {
+                                plugin.name.clone()
+                            } else {
+                                format!("{} — {}", plugin.name, plugin.description)
+                            };
+                            if ui.button(label).clicked() {
+                                self.run_plugin(index);
+                                ui.close();
+                            }
+                        }
                     }
                 });
 

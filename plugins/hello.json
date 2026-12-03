@@ -1,0 +1,5 @@
+{
+  "name": "Hello Plugin",
+  "description": "Plugin de exemplo: mostra contexto do RustIDE",
+  "command": "echo \"Olá do plugin RustIDE!\"; echo \"Workspace: ${RUSTIDE_WORKSPACE:-<nenhum>}\"; echo \"Arquivo: ${RUSTIDE_FILE:-<nenhum>}\"; echo \"Pasta do arquivo: ${RUSTIDE_FILE_DIR:-<nenhum>}\""
+}
