@@ -1,9 +1,9 @@
 # Progresso — RustIDE
 
 > Arquivo de acompanhamento do desenvolvimento. Atualizado ao final de cada etapa concluída.
-> **Última atualização:** 2026-12-02 12:02
-> **Fase atual:** P2 em andamento — M18–M26 concluídos
-> **Próxima ação:** M27 — tratar arquivos não UTF-8 e binários com aviso claro.
+> **Última atualização:** 2026-12-02 12:15
+> **Fase atual:** P2 em andamento — M18–M27 concluídos
+> **Próxima ação:** M28 — hook de pre-commit local com fmt, clippy e testes.
 
 ---
 
@@ -45,7 +45,7 @@
 - [x] **M24** — Barra de status (linha/coluna, encoding, fim de linha)
 - [x] **M25** — Persistir última pasta, comandos e histórico de comandos
 - [x] **M26** — Tema, tamanho de fonte e preferências
-- [ ] **M27** — Tratar arquivos não UTF-8 e binários com aviso claro
+- [x] **M27** — Tratar arquivos não UTF-8 e binários com aviso claro
 - [ ] **M28** — Hook de pre-commit local com fmt, clippy e testes
 
 ---
@@ -264,6 +264,14 @@
 - Destaque de sintaxe passou a resolver a fonte do `TextStyle::Monospace`, respeitando o tamanho configurado.
 - Preferências restauradas no primeiro `logic` após o início.
 - Verificação: `cargo fmt --check` OK, `cargo clippy --workspace --all-targets -- -D warnings` OK, `cargo test --workspace` com 17 testes passando.
+
+### 2026-12-02 12:15 — M27 concluído
+
+- Abertura de arquivo passou a ler bytes e decodificar com `decode_text`, em vez de `read_to_string`.
+- Detecta BOM UTF-16 (`FF FE`/`FE FF`), NUL nos primeiros 8 KiB (binário) e UTF-8 inválido.
+- Arquivos não suportados não entram no editor; o painel mostra o motivo e orienta converter ou usar outro editor.
+- Adicionados testes de classificação e de abertura de binário.
+- Verificação: `cargo fmt --check` OK, `cargo clippy --workspace --all-targets -- -D warnings` OK, `cargo test --workspace` com 19 testes passando.
 
 ---
 

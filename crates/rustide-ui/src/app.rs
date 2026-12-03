@@ -261,20 +261,49 @@ impl RustIdeApp {
         }
     }
 
+    fn decode_text(bytes: Vec<u8>) -> Result<String, &'static str> {
+        if bytes.starts_with(&[0xFF, 0xFE]) || bytes.starts_with(&[0xFE, 0xFF]) {
+            return Err("codificação UTF-16 não suportada");
+        }
+        if bytes.iter().take(8192).any(|byte| *byte == 0) {
+            return Err("o arquivo parece ser binário");
+        }
+        match String::from_utf8(bytes) {
+            Ok(text) => Ok(text),
+            Err(_) => Err("o conteúdo não está em UTF-8"),
+        }
+    }
+
     fn open_file_now(&mut self, path: PathBuf) {
         if let Some(idx) = self.editor.documents.iter().position(|d| d.path == path) {
             self.editor.active = Some(idx);
             return;
         }
-        match fs::read_to_string(&path) {
-            Ok(content) => {
-                let disk_modified = fs::metadata(&path).and_then(|m| m.modified()).ok();
-                self.editor.open_or_activate(path, content, disk_modified);
-            }
+
+        let bytes = match fs::read(&path) {
+            Ok(bytes) => bytes,
             Err(err) => {
                 self.push_output(
                     OutputKind::Error,
                     &format!("Erro ao abrir arquivo: {err}\n"),
+                );
+                return;
+            }
+        };
+
+        match Self::decode_text(bytes) {
+            Ok(content) => {
+                let disk_modified = fs::metadata(&path).and_then(|m| m.modified()).ok();
+                self.editor.open_or_activate(path, content, disk_modified);
+            }
+            Err(reason) => {
+                self.push_output(
+                    OutputKind::Error,
+                    &format!(
+                        "Não foi possível abrir \"{}\" como texto: {reason}. \
+                         A IDE edita apenas arquivos UTF-8; converta o arquivo ou use outro editor.\n",
+                        path.display()
+                    ),
                 );
             }
         }
@@ -1699,6 +1728,58 @@ mod tests {
             Some(expected.as_str())
         );
         assert!(!app.command_history.iter().any(|item| item == "a"));
+    }
+
+    #[test]
+    fn decode_text_rejects_binary_and_invalid_utf8() {
+        assert_eq!(
+            RustIdeApp::decode_text(b"texto ok".to_vec()),
+            Ok("texto ok".to_string())
+        );
+        assert_eq!(
+            RustIdeApp::decode_text(vec![0x61, 0x00, 0x62]),
+            Err("o arquivo parece ser binário")
+        );
+        assert_eq!(
+            RustIdeApp::decode_text(vec![0xFF, 0xFE, 0x41, 0x00]),
+            Err("codificação UTF-16 não suportada")
+        );
+        assert_eq!(
+            RustIdeApp::decode_text(vec![0xE9]),
+            Err("o conteúdo não está em UTF-8")
+        );
+    }
+
+    #[test]
+    fn open_binary_file_warns_and_does_not_open() {
+        let dir = std::env::temp_dir().join(format!(
+            "rustide-bin-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("dados.bin");
+        std::fs::write(&path, [0x00, 0x01, 0x02, 0x03]).unwrap();
+
+        let mut app = RustIdeApp::new_empty();
+        app.open_file_now(path);
+
+        assert!(app.editor.documents.is_empty());
+        assert!(
+            app.output
+                .iter()
+                .any(|chunk| chunk.text.contains("binário"))
+        );
+        assert!(
+            app.output
+                .iter()
+                .any(|chunk| chunk.text.contains("apenas arquivos UTF-8"))
+        );
+
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

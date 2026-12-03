@@ -53,7 +53,7 @@ O projeto é um workspace com um único crate: `crates/rustide-ui`.
 | Versionamento | ✅ git local, branch `main`, sem remote |
 | Binário debug | ✅ atualizado em 02/12/2026 |
 | Tamanho de `target/` | 4,0 GB (cache de build, regenerável) |
-| Código-fonte | 2860 linhas em 7 módulos Rust (`app`, `editor`, `fs`, `highlight`, `persist`, `process`, `main`) |
+| Código-fonte | 2941 linhas em 7 módulos Rust (`app`, `editor`, `fs`, `highlight`, `persist`, `process`, `main`) |
 | Documentação | este README + `PROGRESSO.md` |
 
 > O binário `target/debug/rustide-ui` foi recompilado em 02/12/2026 04:16 e reflete o fonte atual.
@@ -104,6 +104,7 @@ rustide/
 ### 4.4 Editor
 
 - Abre arquivos de texto UTF-8 ao clicar na lista ou na árvore.
+- Arquivos binários, UTF-16 ou com bytes inválidos não são abertos: o painel de saída mostra um aviso claro com o motivo.
 - Suporta múltiplas abas: cada arquivo aberto tem seu próprio texto e estado de modificado.
 - Barra de abas com indicador `*` para alterações não salvas e botão `x` para fechar aba.
 - Editor multilinha em fonte monoespaçada (`TextStyle::Monospace` + `code_editor()`).
@@ -198,8 +199,8 @@ rustide/
 
 ### 6.4 Robustez e tratamento de erros
 
-- Só abre arquivos UTF-8; binários ou encodings diferentes geram erro.
-- Erros de leitura de diretório/arquivo agora são exibidos no painel; ainda falta tratamento específico para arquivos não UTF-8/binários.
+- Só edita arquivos UTF-8; binários, UTF-16 e encodings diferentes são recusados com aviso explicativo no painel de saída (sem converter automaticamente).
+- Erros de leitura de diretório/arquivo são exibidos no painel.
 - Ao abrir outra pasta, o estado anterior é limpo (saída, editor, seleção, comando, dirty); se houver comando em execução, ele é interrompido.
 - Detecta alteração externa antes de salvar e oferece sobrescrever/recarregar/cancelar.
 - `unwrap_or_else` no diretório atual evita panic, mas o fallback pode confundir o usuário.
@@ -263,6 +264,7 @@ rustide/
 - [x] Barra de status (linha/coluna, encoding, fim de linha).
 - [x] Persistir última pasta/comandos.
 - [x] Tema, tamanho de fonte e preferências.
+- [x] Tratar arquivos não UTF-8 e binários com aviso claro.
 
 ### Prioridade 3 — IDE de verdade
 
