@@ -1,9 +1,9 @@
 # Progresso — RustIDE
 
 > Arquivo de acompanhamento do desenvolvimento. Atualizado ao final de cada etapa concluída.
-> **Última atualização:** 2026-12-02 22:09
-> **Fase atual:** P3 em andamento — M31 concluído
-> **Próxima ação:** M30 (P3) — debug via DAP (`gdb`/`lldb`).
+> **Última atualização:** 2026-12-02 22:26
+> **Fase atual:** P3 em andamento — M30 concluído
+> **Próxima ação:** M32 (P3) — terminal integrado.
 
 ---
 
@@ -53,7 +53,7 @@
 ## P3 — IDE de verdade
 
 - [x] **M29** — Integração com `clangd` (LSP): diagnósticos, completion e ir para definição
-- [ ] **M30** — Debug via DAP (`gdb`/`lldb`)
+- [x] **M30** — Debug via DAP (`gdb`/`lldb`)
 - [x] **M31** — Modelo de projeto/workspace com configurações de build salvas
 - [ ] **M32** — Terminal integrado
 - [ ] **M33** — Sistema de plugins
@@ -319,6 +319,20 @@
 - Validação manual: compilação de C++ único e projeto CMake (`cmake ok`), com `compile_commands.json` gerado.
 - Verificação: `cargo fmt --check` OK, `cargo clippy --workspace --all-targets -- -D warnings` OK, `cargo test --workspace` com 34 testes (32 passando + 2 ignorados).
 
+### 2026-12-02 22:26 — M30 concluído
+
+- Novo módulo `dap` com cliente DAP sobre stdio e framing `Content-Length`.
+- Adaptadores tentados em ordem: `gdb --interpreter=dap`, `lldb-dap`, `lldb-vscode`; GDB 15.1 validado.
+- `initialize` seguido de `launch`, `setBreakpoints`, `configurationDone`, `stackTrace`, `scopes` e `variables`.
+- Breakpoints por arquivo/linha com `F9`, lista na janela de depuração, remoção e atualização em tempo real.
+- Controles: `F5` iniciar/continuar, `F10` próximo, `F11` entrar, `Shift+F11` sair e `Shift+F5` parar.
+- Janela `Depuração` com status, pilha de chamadas (frames clicáveis), variáveis por escopo e expansão sob demanda de variáveis compostas.
+- Ao parar, o arquivo e a linha são abertos automaticamente; saída do programa e do adaptador vão para o painel de saída.
+- Diálogo de início aceita executável e argumentos; candidatos comuns são pré-preenchidos e `build/` é varrido em busca de executáveis.
+- Todos os arquivos sujos são salvos antes de iniciar; a sessão é encerrada ao trocar de pasta ou fechar a IDE.
+- Testes novos: framing DAP, parsing de pilha/escopos/variáveis/threads, argumentos com aspas e integração real com gdb (ignorada por padrão).
+- Verificação: `cargo fmt --check` OK, `cargo clippy --workspace --all-targets -- -D warnings` OK, `cargo test --workspace` com 40 testes (37 passando + 3 ignorados).
+
 ---
 
 ## Decisões
@@ -330,14 +344,17 @@
 - LSP usa `clangd` externo via JSON-RPC sobre stdio, sem embutir um servidor de linguagem; `clangd` é opcional e sua ausência não impede o restante da IDE.
 - Build usa ferramentas externas detectadas na pasta (`cmake`, `cargo`, `meson`, `make`, `ninja`) e compiladores portáveis (`cc`, `c++`, `rustc`), sem integrar bibliotecas de build.
 - Configurações de build ficam no mesmo `state.conf` (formato texto com escape de `\t`), com escopo global ou por pasta.
+- Depuração usa DAP externo via `gdb --interpreter=dap`, com fallback para `lldb-dap`/`lldb-vscode`; nenhum depurador é embutido.
+- Breakpoints são mantidos em memória por caminho/linha e reenviados ao adaptador; não são persistidos entre execuções da IDE.
+- Variáveis compostas são carregadas sob demanda (ao expandir o nó), evitando consultas em cascata em estruturas grandes.
 
 ---
 
 ## Próximos passos (P3)
 
-1. M30 — debug via DAP (`gdb`/`lldb`).
-2. M32 — terminal integrado.
-3. M33 — sistema de plugins.
+1. M32 — terminal integrado.
+2. M33 — sistema de plugins.
+3. M34 — avaliar limites do editor do egui com arquivos grandes.
 
 ---
 

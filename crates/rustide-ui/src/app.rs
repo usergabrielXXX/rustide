@@ -1,10 +1,11 @@
 use eframe::egui;
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::TryRecvError;
 use std::time::Duration;
 
+use crate::dap::{self, DapClient, DapUpdate, LaunchConfig, ScopeVariables, StackFrame, Variable};
 use crate::editor::EditorState;
 use crate::fs::{FileNode, read_dir_nodes};
 use crate::lsp::{self, CompletionItem, LspClient, LspUpdate};
@@ -60,6 +61,24 @@ struct BuildConfigDialog {
     folder: Option<PathBuf>,
 }
 
+#[derive(Clone)]
+struct DebugLaunchDialog {
+    program: String,
+    args: String,
+}
+
+#[derive(Default)]
+struct DebugState {
+    open: bool,
+    paused: bool,
+    frames: Vec<StackFrame>,
+    selected_frame: usize,
+    scopes: Vec<ScopeVariables>,
+    children: BTreeMap<i64, Vec<Variable>>,
+    pending_children: BTreeSet<i64>,
+    status: String,
+}
+
 #[derive(Clone, Debug)]
 struct ProjectSearchResult {
     path: PathBuf,
@@ -98,6 +117,11 @@ pub struct RustIdeApp {
     show_diagnostics: bool,
     build_configs: Vec<BuildConfig>,
     build_config_dialog: Option<BuildConfigDialog>,
+    dap: DapClient,
+    debug: DebugState,
+    debug_breakpoints: BTreeMap<PathBuf, Vec<u32>>,
+    debug_dialog: Option<DebugLaunchDialog>,
+    last_debug: Option<LaunchConfig>,
 }
 
 impl Default for RustIdeApp {
@@ -149,6 +173,11 @@ impl RustIdeApp {
             show_diagnostics: false,
             build_configs: Vec::new(),
             build_config_dialog: None,
+            dap: DapClient::default(),
+            debug: DebugState::default(),
+            debug_breakpoints: BTreeMap::new(),
+            debug_dialog: None,
+            last_debug: None,
         }
     }
 
@@ -243,6 +272,10 @@ impl RustIdeApp {
             process.stop();
         }
         self.lsp.stop();
+        self.dap.stop();
+        self.debug = DebugState::default();
+        self.debug_breakpoints.clear();
+        self.last_debug = None;
 
         self.clear_output();
         self.file_tree.clear();
@@ -986,6 +1019,26 @@ impl RustIdeApp {
             ui.separator();
             ui.label(format!("LSP: {}", self.lsp.status()));
 
+            ui.separator();
+            let debug_label = if self.dap.is_running() {
+                format!("DAP: {}", self.dap.status())
+            } else {
+                "DAP: inativo".to_string()
+            };
+            if ui.selectable_label(false, debug_label).clicked() {
+                self.debug.open = true;
+            }
+            let breakpoint_count: usize = self.debug_breakpoints.values().map(Vec::len).sum();
+            if breakpoint_count > 0 {
+                ui.separator();
+                if ui
+                    .selectable_label(false, format!("{breakpoint_count} breakpoint(s)"))
+                    .clicked()
+                {
+                    self.debug.open = true;
+                }
+            }
+
             let (errors, warnings) = self
                 .lsp
                 .diagnostics()
@@ -1030,6 +1083,12 @@ impl RustIdeApp {
         // Consome os atalhos do LSP para não inserir espaço no editor.
         let ctrl_space = ctx.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, egui::Key::Space));
         let f12 = ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::F12));
+        let f5 = ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::F5));
+        let shift_f5 = ctx.input_mut(|i| i.consume_key(egui::Modifiers::SHIFT, egui::Key::F5));
+        let f9 = ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::F9));
+        let f10 = ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::F10));
+        let f11 = ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::F11));
+        let shift_f11 = ctx.input_mut(|i| i.consume_key(egui::Modifiers::SHIFT, egui::Key::F11));
 
         if ctrl_o {
             self.open_folder();
@@ -1060,6 +1119,24 @@ impl RustIdeApp {
         }
         if f12 {
             self.request_definition(ctx);
+        }
+        if f5 {
+            self.debug_continue();
+        }
+        if shift_f5 {
+            self.stop_debug();
+        }
+        if f9 {
+            self.toggle_breakpoint(ctx);
+        }
+        if f10 {
+            self.debug_next();
+        }
+        if f11 {
+            self.debug_step_in();
+        }
+        if shift_f11 {
+            self.debug_step_out();
         }
     }
 
@@ -1358,6 +1435,363 @@ impl RustIdeApp {
         }
     }
 
+    fn poll_dap(&mut self) {
+        for update in self.dap.poll() {
+            match update {
+                DapUpdate::Status(status) => {
+                    self.debug.status = status;
+                }
+                DapUpdate::Stopped { reason, frames, .. } => {
+                    self.debug.paused = true;
+                    self.debug.status = reason.clone();
+                    self.debug.frames = frames;
+                    self.debug.selected_frame = 0;
+                    self.debug.scopes.clear();
+                    self.debug.children.clear();
+                    self.debug.pending_children.clear();
+                    self.debug.open = true;
+
+                    let location = self
+                        .debug
+                        .frames
+                        .first()
+                        .and_then(|frame| frame.path.clone().map(|path| (path, frame.line)));
+                    if let Some((path, line)) = location {
+                        self.push_output(
+                            OutputKind::Info,
+                            &format!(
+                                "Depuração parada em {}:{} ({reason}).\n",
+                                path.display(),
+                                line
+                            ),
+                        );
+                        self.jump_to_position(path, line.saturating_sub(1) as usize, 0);
+                    } else {
+                        self.push_output(
+                            OutputKind::Info,
+                            &format!("Depuração parada ({reason}), sem arquivo de origem.\n"),
+                        );
+                    }
+                }
+                DapUpdate::Frame { frame_id, scopes } => {
+                    let selected = self
+                        .debug
+                        .frames
+                        .get(self.debug.selected_frame)
+                        .map(|frame| frame.id);
+                    if selected == Some(frame_id) {
+                        self.debug.scopes = scopes;
+                        self.debug.children.clear();
+                        self.debug.pending_children.clear();
+                    }
+                }
+                DapUpdate::Variables {
+                    reference,
+                    variables,
+                } => {
+                    self.debug.pending_children.remove(&reference);
+                    self.debug.children.insert(reference, variables);
+                }
+                DapUpdate::Resumed => {
+                    self.debug.paused = false;
+                    self.debug.status = "executando...".to_string();
+                    self.debug.scopes.clear();
+                    self.debug.children.clear();
+                    self.debug.pending_children.clear();
+                    self.push_output(OutputKind::Info, "Depuração: continuando...\n");
+                }
+                DapUpdate::Output(kind, text) => {
+                    self.push_output(kind, &text);
+                }
+                DapUpdate::Terminated(reason) => {
+                    self.debug.paused = false;
+                    self.debug.status = format!("encerrada: {reason}");
+                    self.debug.frames.clear();
+                    self.debug.scopes.clear();
+                    self.debug.children.clear();
+                    self.debug.pending_children.clear();
+                    self.push_output(
+                        OutputKind::Info,
+                        &format!("Depuração encerrada: {reason}.\n"),
+                    );
+                }
+                DapUpdate::Error(err) => {
+                    self.debug.status = err.clone();
+                    self.push_output(OutputKind::Error, &format!("DAP: {err}\n"));
+                }
+            }
+        }
+    }
+
+    fn toggle_breakpoint(&mut self, ctx: &egui::Context) {
+        let Some((path, text, cursor)) = self.active_cursor_info(ctx) else {
+            self.push_output(
+                OutputKind::Info,
+                "Abra um arquivo para adicionar um breakpoint.\n",
+            );
+            return;
+        };
+        let (line, _) = Self::cursor_line_col(&text, cursor);
+        let Ok(line) = u32::try_from(line) else {
+            return;
+        };
+
+        let mut removed = false;
+        {
+            let lines = self.debug_breakpoints.entry(path.clone()).or_default();
+            if let Some(position) = lines.iter().position(|item| *item == line) {
+                lines.remove(position);
+                removed = true;
+            } else {
+                lines.push(line);
+                lines.sort_unstable();
+            }
+            if lines.is_empty() {
+                self.debug_breakpoints.remove(&path);
+            }
+        }
+
+        self.dap.set_breakpoints(self.debug_breakpoints.clone());
+        let action = if removed { "removido" } else { "adicionado" };
+        self.push_status_message(
+            OutputKind::Info,
+            &format!("Breakpoint {action} em {}:{line}.\n", path.display()),
+        );
+    }
+
+    fn remove_breakpoint(&mut self, path: &Path, line: u32) {
+        if let Some(lines) = self.debug_breakpoints.get_mut(path) {
+            lines.retain(|item| *item != line);
+            if lines.is_empty() {
+                self.debug_breakpoints.remove(path);
+            }
+        }
+        self.dap.set_breakpoints(self.debug_breakpoints.clone());
+        self.push_status_message(
+            OutputKind::Info,
+            &format!("Breakpoint removido de {}:{line}.\n", path.display()),
+        );
+    }
+
+    fn guess_debug_program(&self) -> String {
+        let active = self.editor.active_path().map(Path::to_path_buf);
+        let stem = active
+            .as_ref()
+            .and_then(|path| path.file_stem())
+            .map(|stem| stem.to_string_lossy().to_string());
+
+        let mut candidates = Vec::new();
+        if let Some(workspace) = &self.workspace_dir {
+            if let Some(stem) = &stem {
+                candidates.push(workspace.join("build").join(stem));
+                candidates.push(workspace.join("target/debug").join(stem));
+            }
+            if let Some(name) = workspace.file_name() {
+                let name = name.to_string_lossy().to_string();
+                candidates.push(workspace.join("build").join(&name));
+                candidates.push(workspace.join("target/debug").join(&name));
+            }
+        }
+        if let Some(active) = &active {
+            candidates.push(active.with_extension(""));
+        }
+
+        for candidate in &candidates {
+            if candidate.is_file() {
+                return candidate.display().to_string();
+            }
+        }
+
+        let mut build_dirs = Vec::new();
+        if let Some(workspace) = &self.workspace_dir {
+            build_dirs.push(workspace.join("build"));
+            build_dirs.push(workspace.join("target/debug"));
+        }
+        for dir in build_dirs {
+            if let Some(found) = Self::find_executable(&dir) {
+                return found.display().to_string();
+            }
+        }
+
+        String::new()
+    }
+
+    fn find_executable(dir: &Path) -> Option<PathBuf> {
+        let entries = fs::read_dir(dir).ok()?;
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if Self::is_executable(&path) {
+                return Some(path);
+            }
+        }
+        None
+    }
+
+    #[cfg(unix)]
+    fn is_executable(path: &Path) -> bool {
+        use std::os::unix::fs::PermissionsExt;
+        fs::metadata(path)
+            .map(|metadata| metadata.is_file() && metadata.permissions().mode() & 0o111 != 0)
+            .unwrap_or(false)
+    }
+
+    #[cfg(not(unix))]
+    fn is_executable(path: &Path) -> bool {
+        path.is_file()
+    }
+
+    fn open_debug_dialog(&mut self) {
+        if let Some(config) = &self.last_debug {
+            self.debug_dialog = Some(DebugLaunchDialog {
+                program: config.program.display().to_string(),
+                args: config.args.join(" "),
+            });
+            return;
+        }
+        self.debug_dialog = Some(DebugLaunchDialog {
+            program: self.guess_debug_program(),
+            args: String::new(),
+        });
+    }
+
+    fn start_debug(&mut self, program: &str, args: &str) -> bool {
+        let program = program.trim();
+        if program.is_empty() {
+            self.push_output(OutputKind::Error, "Informe o executável a depurar.\n");
+            return false;
+        }
+
+        let mut path = PathBuf::from(program);
+        if !path.is_absolute() {
+            let base = self
+                .workspace_dir
+                .clone()
+                .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+            path = base.join(path);
+        }
+        let path = path.canonicalize().unwrap_or(path);
+        if !path.is_file() {
+            self.push_output(
+                OutputKind::Error,
+                &format!(
+                    "Executável não encontrado: {}. Compile o projeto antes de depurar (Ctrl+B).\n",
+                    path.display()
+                ),
+            );
+            return false;
+        }
+
+        let cwd = self
+            .workspace_dir
+            .clone()
+            .or_else(|| path.parent().map(Path::to_path_buf))
+            .unwrap_or_else(|| PathBuf::from("."));
+        self.launch_debug(LaunchConfig {
+            program: path,
+            args: dap::split_arguments(args),
+            cwd,
+        })
+    }
+
+    fn launch_debug(&mut self, config: LaunchConfig) -> bool {
+        if !self.save_all_dirty() {
+            self.push_output(
+                OutputKind::Info,
+                "Depuração cancelada: não foi possível salvar os arquivos.\n",
+            );
+            return false;
+        }
+
+        match self
+            .dap
+            .launch(config.clone(), self.debug_breakpoints.clone())
+        {
+            Ok(()) => {
+                let program = config.program.display().to_string();
+                self.last_debug = Some(config);
+                self.debug = DebugState {
+                    open: true,
+                    status: format!("iniciando {program}..."),
+                    ..DebugState::default()
+                };
+                self.push_output(OutputKind::Info, &format!("Depurando {program}...\n"));
+                true
+            }
+            Err(err) => {
+                self.push_output(OutputKind::Error, &format!("DAP: {err}\n"));
+                false
+            }
+        }
+    }
+
+    fn start_last_debug(&mut self) {
+        if let Some(config) = self.last_debug.clone() {
+            self.launch_debug(config);
+        } else {
+            self.open_debug_dialog();
+        }
+    }
+
+    fn debug_continue(&mut self) {
+        if self.dap.is_paused() {
+            self.dap.continue_execution();
+        } else if !self.dap.is_running() {
+            self.start_last_debug();
+        }
+    }
+
+    fn debug_next(&mut self) {
+        if self.dap.is_paused() {
+            self.dap.next();
+        }
+    }
+
+    fn debug_step_in(&mut self) {
+        if self.dap.is_paused() {
+            self.dap.step_in();
+        }
+    }
+
+    fn debug_step_out(&mut self) {
+        if self.dap.is_paused() {
+            self.dap.step_out();
+        }
+    }
+
+    fn stop_debug(&mut self) {
+        if !self.dap.is_running() {
+            return;
+        }
+        self.dap.stop();
+        self.debug.paused = false;
+        self.debug.status = "Depuração parada pelo usuário".to_string();
+        self.debug.frames.clear();
+        self.debug.scopes.clear();
+        self.debug.children.clear();
+        self.debug.pending_children.clear();
+        self.push_output(OutputKind::Info, "Depuração interrompida.\n");
+    }
+
+    fn select_debug_frame(&mut self, index: usize) {
+        let Some(frame) = self.debug.frames.get(index).cloned() else {
+            return;
+        };
+        self.debug.selected_frame = index;
+        self.debug.scopes.clear();
+        self.debug.children.clear();
+        self.debug.pending_children.clear();
+        self.dap.select_frame(frame.id);
+        if let Some(path) = frame.path {
+            self.jump_to_position(path, frame.line.saturating_sub(1) as usize, 0);
+        }
+    }
+
+    fn request_debug_reference(&mut self, reference: i64) {
+        if self.debug.pending_children.insert(reference) {
+            self.dap.request_variables(reference);
+        }
+    }
+
     fn word_prefix_start(chars: &[char], cursor: usize) -> usize {
         let mut start = cursor.min(chars.len());
         while start > 0 {
@@ -1508,6 +1942,310 @@ impl RustIdeApp {
         self.show_diagnostics = open;
         if let Some((path, line, character)) = jump {
             self.jump_to_position(path, line, character);
+        }
+    }
+
+    fn show_debug_window(&mut self, ctx: &egui::Context) {
+        if !self.debug.open {
+            return;
+        }
+
+        let mut open = self.debug.open;
+        let mut start = false;
+        let mut resume = false;
+        let mut next = false;
+        let mut step_in = false;
+        let mut step_out = false;
+        let mut stop = false;
+        let mut select_frame: Option<usize> = None;
+        let mut jump_breakpoint: Option<(PathBuf, u32)> = None;
+        let mut remove_breakpoint: Option<(PathBuf, u32)> = None;
+        let mut request_references: Vec<i64> = Vec::new();
+
+        let paused = self.dap.is_paused();
+        let running = self.dap.is_running();
+        let status = self.debug.status.clone();
+        let selected = self.debug.selected_frame;
+        let frames = self.debug.frames.clone();
+        let scopes = self.debug.scopes.clone();
+        let children = self.debug.children.clone();
+        let pending_children = self.debug.pending_children.clone();
+        let breakpoints: Vec<(PathBuf, Vec<u32>)> = self
+            .debug_breakpoints
+            .iter()
+            .map(|(path, lines)| (path.clone(), lines.clone()))
+            .collect();
+
+        egui::Window::new("Depuração")
+            .id(egui::Id::unique("dap_debug_window"))
+            .open(&mut open)
+            .default_size([720.0, 520.0])
+            .resizable(true)
+            .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    if running {
+                        if ui
+                            .add_enabled(paused, egui::Button::new("Continuar (F5)"))
+                            .clicked()
+                        {
+                            resume = true;
+                        }
+                        if ui
+                            .add_enabled(paused, egui::Button::new("Próximo (F10)"))
+                            .clicked()
+                        {
+                            next = true;
+                        }
+                        if ui
+                            .add_enabled(paused, egui::Button::new("Entrar (F11)"))
+                            .clicked()
+                        {
+                            step_in = true;
+                        }
+                        if ui
+                            .add_enabled(paused, egui::Button::new("Sair (Shift+F11)"))
+                            .clicked()
+                        {
+                            step_out = true;
+                        }
+                        if ui.button("Parar (Shift+F5)").clicked() {
+                            stop = true;
+                        }
+                    } else if ui.button("Iniciar depuração...").clicked() {
+                        start = true;
+                    }
+                });
+                ui.label(format!("Status: {status}"));
+                ui.separator();
+
+                ui.heading("Pilha de chamadas");
+                if frames.is_empty() {
+                    ui.label("Sem pilha — inicie a depuração e pare em um breakpoint.");
+                } else {
+                    egui::ScrollArea::vertical()
+                        .id_salt("debug_frames")
+                        .max_height(130.0)
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| {
+                            for (index, frame) in frames.iter().enumerate() {
+                                let location = frame
+                                    .path
+                                    .as_ref()
+                                    .map(|path| {
+                                        let name = path
+                                            .file_name()
+                                            .map(|name| name.to_string_lossy().to_string())
+                                            .unwrap_or_else(|| path.display().to_string());
+                                        format!("{name}:{}", frame.line)
+                                    })
+                                    .unwrap_or_else(|| "sem origem".to_string());
+                                let label = format!("{}  —  {location}", frame.name);
+                                let response = ui.selectable_label(selected == index, label);
+                                if response.clicked() {
+                                    select_frame = Some(index);
+                                }
+                                if let Some(path) = &frame.path {
+                                    response.on_hover_text(path.display().to_string());
+                                }
+                            }
+                        });
+                }
+
+                ui.separator();
+                ui.heading("Variáveis");
+                if scopes.is_empty() {
+                    ui.label(if paused {
+                        "Carregando variáveis..."
+                    } else {
+                        "As variáveis aparecem quando o programa para."
+                    });
+                } else {
+                    egui::ScrollArea::vertical()
+                        .id_salt("debug_variables")
+                        .auto_shrink([false, false])
+                        .max_height(210.0)
+                        .show(ui, |ui| {
+                            for scope in &scopes {
+                                egui::CollapsingHeader::new(&scope.scope)
+                                    .id_salt(("debug_scope", scope.scope.clone()))
+                                    .default_open(true)
+                                    .show(ui, |ui| {
+                                        if scope.variables.is_empty() {
+                                            ui.weak("(sem variáveis)");
+                                        }
+                                        for variable in &scope.variables {
+                                            Self::debug_variable_ui(
+                                                ui,
+                                                variable,
+                                                &children,
+                                                &pending_children,
+                                                &mut request_references,
+                                            );
+                                        }
+                                    });
+                            }
+                        });
+                }
+
+                ui.separator();
+                ui.heading("Breakpoints");
+                if breakpoints.is_empty() {
+                    ui.label("Nenhum breakpoint. Posicione o cursor e pressione F9.");
+                } else {
+                    egui::ScrollArea::vertical()
+                        .id_salt("debug_breakpoints")
+                        .max_height(130.0)
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| {
+                            for (path, lines) in &breakpoints {
+                                ui.label(egui::RichText::new(path.display().to_string()).strong());
+                                for line in lines {
+                                    ui.horizontal(|ui| {
+                                        if ui
+                                            .selectable_label(false, format!("  linha {line}"))
+                                            .clicked()
+                                        {
+                                            jump_breakpoint = Some((path.clone(), *line));
+                                        }
+                                        if ui.small_button("x").clicked() {
+                                            remove_breakpoint = Some((path.clone(), *line));
+                                        }
+                                    });
+                                }
+                            }
+                        });
+                }
+            });
+
+        self.debug.open = open;
+        if start {
+            self.open_debug_dialog();
+        }
+        if resume {
+            self.dap.continue_execution();
+        }
+        if next {
+            self.dap.next();
+        }
+        if step_in {
+            self.dap.step_in();
+        }
+        if step_out {
+            self.dap.step_out();
+        }
+        if stop {
+            self.stop_debug();
+        }
+        if let Some(index) = select_frame {
+            self.select_debug_frame(index);
+        }
+        if let Some((path, line)) = jump_breakpoint {
+            self.jump_to_position(path, line.saturating_sub(1) as usize, 0);
+        }
+        if let Some((path, line)) = remove_breakpoint {
+            self.remove_breakpoint(&path, line);
+        }
+        for reference in request_references {
+            self.request_debug_reference(reference);
+        }
+    }
+
+    fn debug_variable_ui(
+        ui: &mut egui::Ui,
+        variable: &Variable,
+        children: &BTreeMap<i64, Vec<Variable>>,
+        pending: &BTreeSet<i64>,
+        requests: &mut Vec<i64>,
+    ) {
+        let type_suffix = variable
+            .type_name
+            .as_ref()
+            .map(|name| format!("  ({name})"))
+            .unwrap_or_default();
+        let text = format!("{} = {}{type_suffix}", variable.name, variable.value);
+        if variable.reference == 0 {
+            ui.label(text);
+            return;
+        }
+
+        egui::CollapsingHeader::new(text)
+            .id_salt(("debug_variable", variable.reference, variable.name.clone()))
+            .show(ui, |ui| {
+                if let Some(list) = children.get(&variable.reference) {
+                    if list.is_empty() {
+                        ui.weak("(sem filhos)");
+                    }
+                    for child in list {
+                        Self::debug_variable_ui(ui, child, children, pending, requests);
+                    }
+                } else if pending.contains(&variable.reference) {
+                    ui.horizontal(|ui| {
+                        ui.spinner();
+                        ui.label("carregando...");
+                    });
+                } else {
+                    ui.horizontal(|ui| {
+                        ui.spinner();
+                        ui.label("carregando...");
+                    });
+                    requests.push(variable.reference);
+                }
+            });
+    }
+
+    fn show_debug_launch_modal(&mut self, ctx: &egui::Context) {
+        let Some(dialog) = self.debug_dialog.clone() else {
+            return;
+        };
+
+        let mut program = dialog.program.clone();
+        let mut args = dialog.args.clone();
+        let mut start = false;
+        let mut cancel = false;
+
+        egui::Modal::new(egui::Id::unique("debug_launch_modal")).show(ctx, |ui| {
+            ui.set_width(560.0);
+            ui.heading("Iniciar depuração");
+            ui.add_space(8.0);
+            ui.label("Executável:");
+            ui.add(
+                egui::TextEdit::singleline(&mut program)
+                    .desired_width(f32::INFINITY)
+                    .hint_text("ex: build/meu_programa"),
+            );
+            if ui.button("Usar executável compilado").clicked() {
+                program = self.guess_debug_program();
+            }
+            ui.label("Argumentos:");
+            ui.add(
+                egui::TextEdit::singleline(&mut args)
+                    .desired_width(f32::INFINITY)
+                    .hint_text("ex: 10 20 --verbose"),
+            );
+            ui.add_space(6.0);
+            ui.label("Dica: compile o projeto antes (Ctrl+B) e adicione breakpoints com F9.");
+            ui.add_space(12.0);
+            ui.horizontal(|ui| {
+                if ui.button("Iniciar").clicked() {
+                    start = true;
+                }
+                if ui.button("Cancelar").clicked() {
+                    cancel = true;
+                }
+            });
+        });
+
+        if let Some(current) = self.debug_dialog.as_mut() {
+            current.program = program.clone();
+            current.args = args.clone();
+        }
+
+        if start {
+            if self.start_debug(&program, &args) {
+                self.debug_dialog = None;
+            }
+        } else if cancel {
+            self.debug_dialog = None;
         }
     }
 
@@ -2008,8 +2746,14 @@ impl eframe::App for RustIdeApp {
             ctx.request_repaint_after(Duration::from_millis(100));
         }
 
+        self.poll_dap();
+        if self.dap.is_running() {
+            ctx.request_repaint_after(Duration::from_millis(100));
+        }
+
         if self.close_confirmed {
             self.lsp.stop();
+            self.dap.stop();
             self.persist_state();
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             return;
@@ -2116,6 +2860,62 @@ impl eframe::App for RustIdeApp {
                                 }
                             }
                         });
+                    }
+                });
+
+                ui.menu_button("Depurar", |ui| {
+                    let paused = self.dap.is_paused();
+                    let running = self.dap.is_running();
+                    let f5_label = if paused {
+                        "Continuar (F5)"
+                    } else {
+                        "Iniciar depuração (F5)"
+                    };
+                    if ui.button(f5_label).clicked() {
+                        self.debug_continue();
+                        ui.close();
+                    }
+                    if ui
+                        .add_enabled(paused, egui::Button::new("Próximo (F10)"))
+                        .clicked()
+                    {
+                        self.debug_next();
+                        ui.close();
+                    }
+                    if ui
+                        .add_enabled(paused, egui::Button::new("Entrar (F11)"))
+                        .clicked()
+                    {
+                        self.debug_step_in();
+                        ui.close();
+                    }
+                    if ui
+                        .add_enabled(paused, egui::Button::new("Sair (Shift+F11)"))
+                        .clicked()
+                    {
+                        self.debug_step_out();
+                        ui.close();
+                    }
+                    if ui
+                        .add_enabled(running, egui::Button::new("Parar (Shift+F5)"))
+                        .clicked()
+                    {
+                        self.stop_debug();
+                        ui.close();
+                    }
+                    ui.separator();
+                    if ui.button("Iniciar com programa/argumentos...").clicked() {
+                        self.open_debug_dialog();
+                        ui.close();
+                    }
+                    if ui.button("Alternar breakpoint (F9)").clicked() {
+                        let ctx = ui.ctx().clone();
+                        self.toggle_breakpoint(&ctx);
+                        ui.close();
+                    }
+                    if ui.button("Janela de depuração").clicked() {
+                        self.debug.open = true;
+                        ui.close();
                     }
                 });
 
@@ -2485,6 +3285,8 @@ impl eframe::App for RustIdeApp {
         self.show_completion_window(ui.ctx());
         self.show_diagnostics_window(ui.ctx());
         self.show_project_search_window(ui.ctx());
+        self.show_debug_window(ui.ctx());
+        self.show_debug_launch_modal(ui.ctx());
         self.show_build_config_modal(ui.ctx());
         self.show_file_dialog_modal(ui.ctx());
         self.show_pending_action_modal(ui.ctx());

@@ -1,4 +1,5 @@
 mod app;
+mod dap;
 mod editor;
 mod fs;
 mod highlight;

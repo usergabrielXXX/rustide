@@ -48,15 +48,15 @@ O projeto é um workspace com um único crate: `crates/rustide-ui`.
 |---|---|
 | Compilação (`cargo check`) | ✅ OK |
 | Clippy | ✅ sem avisos |
-| Testes | ✅ 34 testes (32 unitários + 2 de integração com clangd, ignorados por padrão) |
+| Testes | ✅ 40 testes (37 unitários + 3 de integração ignorados por padrão: 2 com clangd e 1 com gdb) |
 | Formatação (`cargo fmt --check`) | ✅ OK (sem diferenças) |
 | Versionamento | ✅ git local, branch `main`, sem remote |
 | Binário debug | ✅ atualizado em 02/12/2026 |
 | Tamanho de `target/` | 4,0 GB (cache de build, regenerável) |
-| Código-fonte | 4946 linhas em 8 módulos Rust (`app`, `editor`, `fs`, `highlight`, `lsp`, `persist`, `process`, `main`) |
+| Código-fonte | 6879 linhas em 9 módulos Rust (`app`, `dap`, `editor`, `fs`, `highlight`, `lsp`, `persist`, `process`, `main`) |
 | Documentação | este README + `PROGRESSO.md` |
 
-> O binário `target/debug/rustide-ui` foi recompilado em 02/12/2026 22:09 e reflete o fonte atual.
+> O binário `target/debug/rustide-ui` foi recompilado em 02/12/2026 22:27 e reflete o fonte atual.
 
 ---
 
@@ -78,6 +78,7 @@ rustide/
         └── src/
             ├── main.rs        # entrada da aplicação
             ├── app.rs         # estado, saída e UI
+            ├── dap.rs         # cliente DAP (gdb/lldb) para depuração
             ├── editor.rs      # estado do editor
             ├── fs.rs          # árvore de arquivos
             ├── highlight.rs   # destaque de sintaxe
@@ -90,7 +91,7 @@ rustide/
 
 - Janela nativa de 1280×720 com `eframe::run_native`.
 - Layout em painéis:
-  - menu superior (`Arquivo`, `Ajuda`);
+  - menu superior (`Arquivo`, `Buscar`, `Compilar`, `Depurar`, `LSP`, `Preferências`, `Ajuda`);
   - árvore de arquivos à esquerda (260 px, redimensionável);
   - editor central;
   - painel de saída inferior (180 px, redimensionável);
@@ -184,12 +185,27 @@ Para habilitar, instale o clangd (por exemplo, `sudo apt install clangd`). Sem e
 - Configurações sem pasta valem para qualquer projeto (globais); configurações com pasta aparecem apenas no projeto correspondente.
 - Limite de 20 configurações salvas; nomes repetidos na mesma pasta são atualizados em vez de duplicados.
 
+### 4.11 Depuração via DAP (gdb/lldb)
+
+- Usa o **Debug Adapter Protocol** sobre stdio com `gdb --interpreter=dap`; se o gdb não estiver disponível, tenta `lldb-dap` e `lldb-vscode`.
+- Menu `Depurar → Iniciar com programa/argumentos...` abre um diálogo com o executável e os argumentos. O campo do executável é pré-preenchido com candidatos comuns (`build/<arquivo>`, `target/debug/<projeto>`) e, se necessário, procura um executável em `build/`.
+- O programa precisa estar compilado; use `Ctrl+B` antes. Todos os arquivos sujos são salvos ao iniciar.
+- **Breakpoints:** `F9` alterna um breakpoint na linha do cursor; a janela de depuração lista os breakpoints, permite pular até eles e removê-los. Alterações são enviadas ao depurador em tempo real.
+- **Controle:** `F5` inicia ou continua, `F10` executa o próximo passo, `F11` entra na função, `Shift+F11` sai da função e `Shift+F5` encerra a sessão.
+- Ao parar em um breakpoint, a IDE abre automaticamente o arquivo e a linha correspondentes e mostra a janela `Depuração`.
+- A janela exibe o status, a pilha de chamadas (clique em um frame para inspecionar o contexto e pular para o código) e as variáveis por escopo (`Locals`, `Arguments`, `Globals` etc.).
+- Variáveis compostas podem ser expandidas sob demanda; os filhos são carregados via DAP quando o nó é aberto.
+- `stdout`, `stderr` e mensagens do adaptador aparecem no painel de saída.
+- Se nenhum adaptador estiver instalado, a falha é exibida no painel sem derrubar a IDE.
+
+Para habilitar, instale o GDB 14+ (`sudo apt install gdb`) ou o `lldb-dap`. Sem depurador, os demais recursos continuam funcionando.
+
 ---
 
 ## 5. Pontos fortes
 
 1. **MVP realmente funcional:** abre pasta, edita, salva e executa comandos.
-2. **Código modularizado:** aplicação separada em `app`, `editor`, `fs` e `process`, facilitando manutenção e testes.
+2. **Código modularizado:** aplicação separada em `app`, `dap`, `editor`, `fs`, `highlight`, `lsp`, `persist` e `process`, facilitando manutenção e testes.
 3. **Stack moderna:** Rust edition 2024, `eframe`/`egui` 0.37.
 4. **Segurança de memória do Rust:** sem gerenciamento manual de memória; há apenas um `unsafe` pontual e isolado para enviar sinal ao grupo de processos.
 5. **Poucas dependências diretas:** `eframe`, `rfd`, `libc`, `serde_json` e `url`.
@@ -197,9 +213,10 @@ Para habilitar, instale o clangd (por exemplo, `sudo apt install clangd`). Sem e
 7. **Clippy limpo:** nenhum aviso no estado atual.
 8. **Layout já próximo de uma IDE:** menu, árvore, editor e console separados.
 9. **Execução e build flexíveis:** como usa o shell, aceita Cargo, CMake, Make, scripts etc.; além disso, detecta o sistema de build e oferece compilação de projeto/arquivo com um clique.
-10. **Base boa para evoluir:** a estrutura atual permite adicionar árvore recursiva, abas, LSP e DAP sem reescrever tudo.
-11. **Sem GitHub/remote:** projeto pessoal, sem dependência de serviços externos.
-12. **Versionamento local e formatação:** repositório git na branch `main`, sem remote, e código formatado com rustfmt.
+10. **Base boa para evoluir:** a estrutura atual permite adicionar árvore recursiva, abas, LSP, DAP e terminal sem reescrever tudo.
+11. **Depuração nativa via DAP:** breakpoints, step, pilha e variáveis funcionam com o `gdb` do sistema, sem embutir um depurador.
+12. **Sem GitHub/remote:** projeto pessoal, sem dependência de serviços externos.
+13. **Versionamento local e formatação:** repositório git na branch `main`, sem remote, e código formatado com rustfmt.
 
 ---
 
@@ -210,7 +227,7 @@ Para habilitar, instale o clangd (por exemplo, `sudo apt install clangd`). Sem e
 - Árvore de diretórios recursiva sem ações de refresh, renomear, excluir ou criar arquivos.
 - Destaque de sintaxe simples (C/C++/Rust) via tokenizer próprio; pode evoluir para syntect/tree-sitter.
 - LSP limitado a `clangd` e aos recursos de diagnósticos, completion e ir para definição; ainda não há hover, assinatura de funções, renomear símbolo ou code actions.
-- Sem DAP/debug (breakpoints, step, variáveis).
+- Debug limitado a breakpoints por linha, execução passo a passo e inspeção de variáveis; ainda sem breakpoints condicionais, watchpoints, avaliação de expressões ou memória.
 - Busca no projeto é textual simples (sem regex/replace em lote).
 - Sem “Novo projeto”. (Operações básicas de arquivo já existem: novo, salvar como, renomear, excluir.)
 - Modelo de projeto/workspace parcial: há detecção de sistema de build e configurações de build salvas, mas ainda sem targets, perfis ou “Novo projeto”.
@@ -220,7 +237,7 @@ Para habilitar, instale o clangd (por exemplo, `sudo apt install clangd`). Sem e
 
 ### 6.2 UX e edição
 
-- Atalhos implementados: `Ctrl+O` (abrir pasta), `Ctrl+S` (salvar), `Ctrl+W` (fechar aba), `Ctrl+F` (buscar), `Ctrl+Shift+F` (buscar no projeto), `Ctrl+Enter` (executar comando), `Ctrl+B` (compilar projeto), `Ctrl+Shift+B` (compilar arquivo atual), `Ctrl+Espaço` (completion via clangd) e `F12` (ir para definição).
+- Atalhos implementados: `Ctrl+O` (abrir pasta), `Ctrl+S` (salvar), `Ctrl+W` (fechar aba), `Ctrl+F` (buscar), `Ctrl+Shift+F` (buscar no projeto), `Ctrl+Enter` (executar comando), `Ctrl+B` (compilar projeto), `Ctrl+Shift+B` (compilar arquivo atual), `Ctrl+Espaço` (completion via clangd), `F12` (ir para definição), `F5` (iniciar/continuar depuração), `Shift+F5` (parar), `F9` (alternar breakpoint), `F10` (próximo) e `F11`/`Shift+F11` (entrar/sair).
 - Preferências cobrem tema e tamanho de fonte; ainda não há escolha de família de fonte, espaçamento ou layout.
 - Editor do egui ainda é limitado para uso intenso: seleção, IME, acessibilidade e arquivos grandes não têm o mesmo nível de maturidade de editores dedicados.
 
@@ -240,7 +257,7 @@ Para habilitar, instale o clangd (por exemplo, `sudo apt install clangd`). Sem e
 
 ### 6.5 Engenharia e processo
 
-- **Cobertura de testes ainda limitada:** 32 testes unitários + 2 de integração com clangd (ignorados por padrão); não há testes de UI automatizados.
+- **Cobertura de testes ainda limitada:** 37 testes unitários + 3 de integração ignorados por padrão (2 com clangd e 1 com gdb); não há testes de UI automatizados.
 - Hook de pre-commit local roda `fmt`, Clippy e testes antes de cada commit; ainda não há CI externo.
 - Histórico git ainda curto: primeiro commit em 02/12/2026; sem remote por decisão.
 - README e planilha de melhorias precisam ser mantidos sincronizados com o código.
@@ -303,7 +320,7 @@ Para habilitar, instale o clangd (por exemplo, `sudo apt install clangd`). Sem e
 ### Prioridade 3 — IDE de verdade
 
 - [x] Integração com `clangd` (LSP): diagnósticos, completion, go-to-definition.
-- [ ] Integração DAP para debug (provavelmente via `gdb`/`lldb`).
+- [x] Integração DAP para debug via `gdb`/`lldb`.
 - [x] Modelo de projeto/workspace com configurações de build salvas.
 - [ ] Sistema de plugins.
 
@@ -311,7 +328,7 @@ Para habilitar, instale o clangd (por exemplo, `sudo apt install clangd`). Sem e
 
 ## 9. Como compilar e rodar
 
-Pré-requisitos: Rust instalado (`rustup`), ambiente gráfico (X11/Wayland) e as dependências de sistema do egui/eframe. Para os recursos de LSP, é necessário ter o `clangd` no `PATH` (Ubuntu: `sudo apt install clangd`).
+Pré-requisitos: Rust instalado (`rustup`), ambiente gráfico (X11/Wayland) e as dependências de sistema do egui/eframe. Para os recursos de LSP, é necessário ter o `clangd` no `PATH` (Ubuntu: `sudo apt install clangd`). Para depuração, é necessário `gdb` com suporte a DAP (GDB 14+; `sudo apt install gdb`) ou `lldb-dap`/`lldb-vscode`.
 
 ```bash
 cd ~/rustide
@@ -367,6 +384,7 @@ git config core.hooksPath .githooks
 | 02/12/2026 | P2 concluído: destaque de sintaxe, busca no arquivo/projeto, barra de status, persistência, preferências, aviso para binários/não UTF-8 e hook de pre-commit. |
 | 02/12/2026 | M29 concluído: integração com clangd via LSP (diagnósticos, completion com `Ctrl+Espaço` e ir para definição com `F12`). |
 | 02/12/2026 | M31 concluído: compilação de projeto com detecção de CMake/Cargo/Meson/Make/Ninja, compilação de arquivo único, atalhos `Ctrl+B`/`Ctrl+Shift+B` e configurações de build nomeadas por pasta. |
+| 02/12/2026 | M30 concluído: depuração via DAP com `gdb`/`lldb`, breakpoints (`F9`), execução passo a passo (`F5`/`F10`/`F11`), pilha de chamadas e inspeção de variáveis. |
 
 ---
 
