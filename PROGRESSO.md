@@ -1,9 +1,9 @@
 # Progresso — RustIDE
 
 > Arquivo de acompanhamento do desenvolvimento. Atualizado ao final de cada etapa concluída.
-> **Última atualização:** 2026-12-02 11:48
-> **Fase atual:** P2 em andamento — M18–M25 concluídos
-> **Próxima ação:** M26 — tema, tamanho de fonte e preferências.
+> **Última atualização:** 2026-12-02 12:02
+> **Fase atual:** P2 em andamento — M18–M26 concluídos
+> **Próxima ação:** M27 — tratar arquivos não UTF-8 e binários com aviso claro.
 
 ---
 
@@ -44,7 +44,7 @@
 - [x] **M23** — Destaque de sintaxe
 - [x] **M24** — Barra de status (linha/coluna, encoding, fim de linha)
 - [x] **M25** — Persistir última pasta, comandos e histórico de comandos
-- [ ] **M26** — Tema, tamanho de fonte e preferências
+- [x] **M26** — Tema, tamanho de fonte e preferências
 - [ ] **M27** — Tratar arquivos não UTF-8 e binários com aviso claro
 - [ ] **M28** — Hook de pre-commit local com fmt, clippy e testes
 
@@ -255,6 +255,15 @@
 - Estado salvo ao abrir pasta, executar comando e fechar a janela.
 - Formato texto com escape de `\`, `\n` e `\r`, sem dependências novas.
 - Verificação: `cargo fmt --check` OK, `cargo clippy --workspace --all-targets -- -D warnings` OK, `cargo test --workspace` com 15 testes passando.
+
+### 2026-12-02 12:02 — M26 concluído
+
+- `persist` agora grava `theme` (`system`/`dark`/`light`) e `font_size` junto ao restante do estado.
+- Menu `Preferências` com seleção de tema e slider de fonte (9–32); mudanças aplicadas na hora e salvas.
+- `apply_preferences` usa `ctx.set_theme` e ajusta todos os `TextStyle` (Small, Body, Monospace, Button, Heading).
+- Destaque de sintaxe passou a resolver a fonte do `TextStyle::Monospace`, respeitando o tamanho configurado.
+- Preferências restauradas no primeiro `logic` após o início.
+- Verificação: `cargo fmt --check` OK, `cargo clippy --workspace --all-targets -- -D warnings` OK, `cargo test --workspace` com 17 testes passando.
 
 ---
 

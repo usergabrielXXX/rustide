@@ -2,12 +2,57 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 pub const MAX_HISTORY: usize = 50;
+pub const MIN_FONT_SIZE: u16 = 9;
+pub const MAX_FONT_SIZE: u16 = 32;
+pub const DEFAULT_FONT_SIZE: u16 = 14;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ThemeChoice {
+    #[default]
+    System,
+    Dark,
+    Light,
+}
+
+impl ThemeChoice {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::System => "system",
+            Self::Dark => "dark",
+            Self::Light => "light",
+        }
+    }
+
+    fn parse(value: &str) -> Self {
+        match value {
+            "dark" => Self::Dark,
+            "light" => Self::Light,
+            _ => Self::System,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Preferences {
+    pub theme: ThemeChoice,
+    pub font_size: u16,
+}
+
+impl Default for Preferences {
+    fn default() -> Self {
+        Self {
+            theme: ThemeChoice::System,
+            font_size: DEFAULT_FONT_SIZE,
+        }
+    }
+}
 
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct PersistedState {
     pub last_folder: Option<PathBuf>,
     pub last_command: String,
     pub history: Vec<String>,
+    pub preferences: Preferences,
 }
 
 /// Caminho do arquivo de estado.
@@ -80,6 +125,10 @@ pub fn serialize(state: &PersistedState) -> String {
         out.push_str(&escape(item));
         out.push('\n');
     }
+    out.push_str("theme=");
+    out.push_str(state.preferences.theme.as_str());
+    out.push('\n');
+    out.push_str(&format!("font_size={}\n", state.preferences.font_size));
     out
 }
 
@@ -98,9 +147,19 @@ pub fn parse(content: &str) -> PersistedState {
             if !command.is_empty() && !state.history.iter().any(|item| item == &command) {
                 state.history.push(command);
             }
+        } else if let Some(value) = line.strip_prefix("theme=") {
+            state.preferences.theme = ThemeChoice::parse(value);
+        } else if let Some(value) = line.strip_prefix("font_size=")
+            && let Ok(size) = value.parse::<u16>()
+        {
+            state.preferences.font_size = size.clamp(MIN_FONT_SIZE, MAX_FONT_SIZE);
         }
     }
     state.history.truncate(MAX_HISTORY);
+    state.preferences.font_size = state
+        .preferences
+        .font_size
+        .clamp(MIN_FONT_SIZE, MAX_FONT_SIZE);
     state
 }
 
@@ -152,6 +211,10 @@ mod tests {
                 "cargo test".to_string(),
                 "echo \"linha 1\\nlinha 2\"".to_string(),
             ],
+            preferences: Preferences {
+                theme: ThemeChoice::Light,
+                font_size: 16,
+            },
         };
 
         let parsed = parse(&serialize(&state));
@@ -164,6 +227,21 @@ mod tests {
         assert_eq!(parsed.last_folder, None);
         assert_eq!(parsed.last_command, "");
         assert_eq!(parsed.history, vec!["ls".to_string()]);
+        assert_eq!(parsed.preferences, Preferences::default());
+    }
+
+    #[test]
+    fn parse_clamps_font_size_and_accepts_theme() {
+        let parsed = parse("theme=dark\nfont_size=100\n");
+        assert_eq!(parsed.preferences.theme, ThemeChoice::Dark);
+        assert_eq!(parsed.preferences.font_size, MAX_FONT_SIZE);
+
+        let parsed = parse("theme=light\nfont_size=1\n");
+        assert_eq!(parsed.preferences.theme, ThemeChoice::Light);
+        assert_eq!(parsed.preferences.font_size, MIN_FONT_SIZE);
+
+        let parsed = parse("theme=desconhecido\n");
+        assert_eq!(parsed.preferences.theme, ThemeChoice::System);
     }
 
     #[test]
@@ -182,6 +260,10 @@ mod tests {
             last_folder: Some(PathBuf::from("/tmp/x")),
             last_command: "ls".to_string(),
             history: vec!["ls".to_string(), "pwd".to_string()],
+            preferences: Preferences {
+                theme: ThemeChoice::Dark,
+                font_size: 18,
+            },
         };
 
         save_to(&path, &state).unwrap();

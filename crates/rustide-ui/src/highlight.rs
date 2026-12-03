@@ -1,5 +1,5 @@
 use eframe::egui::text::LayoutJob;
-use eframe::egui::{self, Color32, FontId, TextFormat};
+use eframe::egui::{self, Color32, TextFormat};
 
 #[derive(Clone, Copy, Hash, PartialEq, Eq)]
 enum Lang {
@@ -144,7 +144,7 @@ fn is_keyword(word: &str, lang: Lang) -> bool {
 
 pub fn highlight(ui: &egui::Ui, text: &str, path: &str, wrap_width: f32) -> LayoutJob {
     let lang = detect_lang(path);
-    let font_id = FontId::monospace(14.0);
+    let font_id = egui::TextStyle::Monospace.resolve(ui.style());
     let visuals = ui.visuals();
     let text_color = visuals.text_color();
     let comment = Color32::from_rgb(100, 160, 100);

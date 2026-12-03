@@ -53,7 +53,7 @@ O projeto é um workspace com um único crate: `crates/rustide-ui`.
 | Versionamento | ✅ git local, branch `main`, sem remote |
 | Binário debug | ✅ atualizado em 02/12/2026 |
 | Tamanho de `target/` | 4,0 GB (cache de build, regenerável) |
-| Código-fonte | 2694 linhas em 7 módulos Rust (`app`, `editor`, `fs`, `highlight`, `persist`, `process`, `main`) |
+| Código-fonte | 2860 linhas em 7 módulos Rust (`app`, `editor`, `fs`, `highlight`, `persist`, `process`, `main`) |
 | Documentação | este README + `PROGRESSO.md` |
 
 > O binário `target/debug/rustide-ui` foi recompilado em 02/12/2026 04:16 e reflete o fonte atual.
@@ -144,6 +144,12 @@ rustide/
 - Ao reabrir, a IDE restaura a última pasta e o último comando digitado.
 - Estado salvo em `$XDG_CONFIG_HOME/rustide/state.conf` (ou `~/.config/rustide/state.conf`), sobrescrevível por `RUSTIDE_STATE_PATH`.
 
+### 4.8 Preferências
+
+- Menu `Preferências` com tema (`Sistema`, `Escuro`, `Claro`) e tamanho da fonte (9–32).
+- As preferências são aplicadas imediatamente e restauradas ao iniciar.
+- O tamanho de fonte afeta editor, saída e demais textos da interface.
+
 ---
 
 ## 5. Pontos fortes
@@ -181,7 +187,7 @@ rustide/
 ### 6.2 UX e edição
 
 - Atalhos implementados: `Ctrl+O` (abrir pasta), `Ctrl+S` (salvar), `Ctrl+W` (fechar aba), `Ctrl+F` (buscar), `Ctrl+Shift+F` (buscar no projeto), `Ctrl+Enter` (executar comando).
-- Sem tema claro/escuro configurável, tamanho de fonte ou preferências.
+- Preferências cobrem tema e tamanho de fonte; ainda não há escolha de família de fonte, espaçamento ou layout.
 - Editor do egui ainda é limitado para uso intenso: seleção, IME, acessibilidade e arquivos grandes não têm o mesmo nível de maturidade de editores dedicados.
 
 ### 6.3 Execução de comandos
@@ -256,6 +262,7 @@ rustide/
 - [x] Detectar alteração externa do arquivo antes de salvar.
 - [x] Barra de status (linha/coluna, encoding, fim de linha).
 - [x] Persistir última pasta/comandos.
+- [x] Tema, tamanho de fonte e preferências.
 
 ### Prioridade 3 — IDE de verdade
 

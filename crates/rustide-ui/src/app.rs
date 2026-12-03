@@ -7,7 +7,9 @@ use std::time::Duration;
 
 use crate::editor::EditorState;
 use crate::fs::{FileNode, read_dir_nodes};
-use crate::persist::{self, MAX_HISTORY, PersistedState};
+use crate::persist::{
+    self, MAX_FONT_SIZE, MAX_HISTORY, MIN_FONT_SIZE, PersistedState, Preferences, ThemeChoice,
+};
 use crate::process::{OutputKind, ProcessEvent, RunningProcess};
 
 const MAX_OUTPUT_BYTES: usize = 512 * 1024;
@@ -74,6 +76,8 @@ pub struct RustIdeApp {
     find: FindBarState,
     project_search: ProjectSearchState,
     pending_jump: Option<(PathBuf, usize, usize)>,
+    preferences: Preferences,
+    apply_prefs: bool,
 }
 
 impl Default for RustIdeApp {
@@ -81,6 +85,7 @@ impl Default for RustIdeApp {
         let mut app = Self::new_empty();
         let persisted = persist::load();
         app.command_history = persisted.history;
+        app.preferences = persisted.preferences;
 
         if let Some(folder) = persisted.last_folder {
             if folder.is_dir() {
@@ -116,6 +121,8 @@ impl RustIdeApp {
             find: FindBarState::default(),
             project_search: ProjectSearchState::default(),
             pending_jump: None,
+            preferences: Preferences::default(),
+            apply_prefs: true,
         }
     }
 
@@ -124,6 +131,7 @@ impl RustIdeApp {
             last_folder: self.workspace_dir.clone(),
             last_command: self.command.trim().to_string(),
             history: self.command_history.clone(),
+            preferences: self.preferences,
         };
         if let Err(err) = persist::save(&state) {
             eprintln!("RustIDE: não foi possível salvar o estado: {err}");
@@ -134,6 +142,35 @@ impl RustIdeApp {
         self.command_history.retain(|item| item != command);
         self.command_history.insert(0, command.to_string());
         self.command_history.truncate(MAX_HISTORY);
+    }
+
+    fn apply_preferences(&mut self, ctx: &egui::Context) {
+        ctx.set_theme(match self.preferences.theme {
+            ThemeChoice::System => egui::ThemePreference::System,
+            ThemeChoice::Dark => egui::ThemePreference::Dark,
+            ThemeChoice::Light => egui::ThemePreference::Light,
+        });
+
+        let size = f32::from(self.preferences.font_size);
+        ctx.all_styles_mut(|style| {
+            if let Some(font) = style.text_styles.get_mut(&egui::TextStyle::Small) {
+                *font = egui::FontId::proportional((size - 3.0).max(8.0));
+            }
+            if let Some(font) = style.text_styles.get_mut(&egui::TextStyle::Body) {
+                *font = egui::FontId::proportional(size);
+            }
+            if let Some(font) = style.text_styles.get_mut(&egui::TextStyle::Monospace) {
+                *font = egui::FontId::monospace(size);
+            }
+            if let Some(font) = style.text_styles.get_mut(&egui::TextStyle::Button) {
+                *font = egui::FontId::proportional(size);
+            }
+            if let Some(font) = style.text_styles.get_mut(&egui::TextStyle::Heading) {
+                *font = egui::FontId::proportional(size + 8.0);
+            }
+        });
+
+        self.apply_prefs = false;
     }
 
     fn request_action(&mut self, action: PendingAction) {
@@ -1220,6 +1257,9 @@ impl RustIdeApp {
 
 impl eframe::App for RustIdeApp {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        if self.apply_prefs {
+            self.apply_preferences(ctx);
+        }
         self.poll_process();
         if self.process.is_some() {
             ctx.request_repaint_after(Duration::from_millis(30));
@@ -1293,6 +1333,27 @@ impl eframe::App for RustIdeApp {
                     if ui.button("Buscar no projeto (Ctrl+Shift+F)").clicked() {
                         self.project_search.open = true;
                         ui.close();
+                    }
+                });
+
+                ui.menu_button("Preferências", |ui| {
+                    let before = self.preferences;
+                    ui.label("Tema:");
+                    ui.radio_value(&mut self.preferences.theme, ThemeChoice::System, "Sistema");
+                    ui.radio_value(&mut self.preferences.theme, ThemeChoice::Dark, "Escuro");
+                    ui.radio_value(&mut self.preferences.theme, ThemeChoice::Light, "Claro");
+                    ui.separator();
+                    ui.label("Tamanho da fonte:");
+                    ui.add(
+                        egui::Slider::new(
+                            &mut self.preferences.font_size,
+                            MIN_FONT_SIZE..=MAX_FONT_SIZE,
+                        )
+                        .step_by(1.0),
+                    );
+                    if self.preferences != before {
+                        self.apply_prefs = true;
+                        self.persist_state();
                     }
                 });
 
@@ -1638,6 +1699,29 @@ mod tests {
             Some(expected.as_str())
         );
         assert!(!app.command_history.iter().any(|item| item == "a"));
+    }
+
+    #[test]
+    fn applies_theme_and_font_size() {
+        let mut app = RustIdeApp::new_empty();
+        app.preferences = Preferences {
+            theme: ThemeChoice::Light,
+            font_size: 20,
+        };
+        app.apply_prefs = true;
+
+        let ctx = egui::Context::default();
+        app.apply_preferences(&ctx);
+
+        assert!(!app.apply_prefs);
+        let style = ctx.global_style();
+        assert_eq!(
+            style
+                .text_styles
+                .get(&egui::TextStyle::Monospace)
+                .map(|font| font.size),
+            Some(20.0)
+        );
     }
 
     #[test]
