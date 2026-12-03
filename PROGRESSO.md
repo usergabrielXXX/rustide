@@ -1,8 +1,8 @@
 # Progresso — RustIDE
 
 > Arquivo de acompanhamento do desenvolvimento. Atualizado ao final de cada etapa concluída.
-> **Última atualização:** 2026-12-02 13:05
-> **Fase atual:** P3 em andamento — M29 concluído
+> **Última atualização:** 2026-12-02 22:09
+> **Fase atual:** P3 em andamento — M31 concluído
 > **Próxima ação:** M30 (P3) — debug via DAP (`gdb`/`lldb`).
 
 ---
@@ -54,7 +54,7 @@
 
 - [x] **M29** — Integração com `clangd` (LSP): diagnósticos, completion e ir para definição
 - [ ] **M30** — Debug via DAP (`gdb`/`lldb`)
-- [ ] **M31** — Modelo de projeto/workspace com configurações de build salvas
+- [x] **M31** — Modelo de projeto/workspace com configurações de build salvas
 - [ ] **M32** — Terminal integrado
 - [ ] **M33** — Sistema de plugins
 - [ ] **M34** — Avaliar limites do editor do egui com arquivos grandes
@@ -306,6 +306,19 @@
 - Testes: 27 unitários + 2 de integração ignorados por padrão (`clangd_publishes_diagnostics`, `clangd_completes_and_resolves_definition`), ambos validados com clangd 18.1.3.
 - Verificação: `cargo fmt --check` OK, `cargo clippy --workspace --all-targets -- -D warnings` OK, `cargo test --workspace` com 27 testes passando.
 
+### 2026-12-02 22:09 — M31 concluído
+
+- Detecção automática de sistema de build na pasta atual: CMake, Cargo, Meson, Make e Ninja.
+- CMake novo configura com `-DCMAKE_EXPORT_COMPILE_COMMANDS=ON`, alimentando o clangd; builds existentes usam `cmake --build build`.
+- Compilação de arquivo único para C (`cc -std=c17`), C++ (`c++ -std=c++17`) e Rust (`rustc`), com binário em `build/<stem>`.
+- Menu `Compilar` e botões no painel de saída; atalhos `Ctrl+B` (projeto) e `Ctrl+Shift+B` (arquivo atual).
+- Configurações de build nomeadas (nome, comando e pasta) persistidas em `state.conf` (`build=<nome>\t<comando>\t<pasta>`), com limite de 20.
+- Configurações globais (sem pasta) e por pasta; nomes repetidos na mesma pasta são atualizados.
+- Antes de compilar, todos os arquivos sujos são salvos; ações são recusadas com processo em execução.
+- Novos testes: `quotes_shell_arguments`, `detects_project_build_systems`, `builds_single_file_command`, `filters_build_configs_by_folder`, `parses_build_configs_and_skips_invalid`.
+- Validação manual: compilação de C++ único e projeto CMake (`cmake ok`), com `compile_commands.json` gerado.
+- Verificação: `cargo fmt --check` OK, `cargo clippy --workspace --all-targets -- -D warnings` OK, `cargo test --workspace` com 34 testes (32 passando + 2 ignorados).
+
 ---
 
 ## Decisões
@@ -315,14 +328,16 @@
 - `target/` permanece fora do repositório por ser cache regenerável.
 - Hook de pre-commit versionado em `.githooks/` e ativado com `core.hooksPath`, sem depender de CI externo.
 - LSP usa `clangd` externo via JSON-RPC sobre stdio, sem embutir um servidor de linguagem; `clangd` é opcional e sua ausência não impede o restante da IDE.
+- Build usa ferramentas externas detectadas na pasta (`cmake`, `cargo`, `meson`, `make`, `ninja`) e compiladores portáveis (`cc`, `c++`, `rustc`), sem integrar bibliotecas de build.
+- Configurações de build ficam no mesmo `state.conf` (formato texto com escape de `\t`), com escopo global ou por pasta.
 
 ---
 
 ## Próximos passos (P3)
 
 1. M30 — debug via DAP (`gdb`/`lldb`).
-2. M31 — modelo de projeto/workspace com configurações de build salvas.
-3. M32 — terminal integrado.
+2. M32 — terminal integrado.
+3. M33 — sistema de plugins.
 
 ---
 

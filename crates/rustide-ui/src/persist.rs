@@ -2,9 +2,18 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 pub const MAX_HISTORY: usize = 50;
+pub const MAX_BUILD_CONFIGS: usize = 20;
 pub const MIN_FONT_SIZE: u16 = 9;
 pub const MAX_FONT_SIZE: u16 = 32;
 pub const DEFAULT_FONT_SIZE: u16 = 14;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BuildConfig {
+    pub name: String,
+    pub command: String,
+    /// Pasta do projeto; `None` vale para qualquer pasta.
+    pub folder: Option<PathBuf>,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ThemeChoice {
@@ -52,6 +61,7 @@ pub struct PersistedState {
     pub last_folder: Option<PathBuf>,
     pub last_command: String,
     pub history: Vec<String>,
+    pub build_configs: Vec<BuildConfig>,
     pub preferences: Preferences,
 }
 
@@ -125,6 +135,17 @@ pub fn serialize(state: &PersistedState) -> String {
         out.push_str(&escape(item));
         out.push('\n');
     }
+    for config in &state.build_configs {
+        out.push_str("build=");
+        out.push_str(&escape(&config.name));
+        out.push('\t');
+        out.push_str(&escape(&config.command));
+        out.push('\t');
+        if let Some(folder) = &config.folder {
+            out.push_str(&escape(&folder.to_string_lossy()));
+        }
+        out.push('\n');
+    }
     out.push_str("theme=");
     out.push_str(state.preferences.theme.as_str());
     out.push('\n');
@@ -147,6 +168,22 @@ pub fn parse(content: &str) -> PersistedState {
             if !command.is_empty() && !state.history.iter().any(|item| item == &command) {
                 state.history.push(command);
             }
+        } else if let Some(value) = line.strip_prefix("build=") {
+            let mut parts = value.split('\t');
+            let name = unescape(parts.next().unwrap_or(""));
+            let command = unescape(parts.next().unwrap_or(""));
+            let folder = unescape(parts.next().unwrap_or(""));
+            if !name.is_empty() && !command.is_empty() {
+                state.build_configs.push(BuildConfig {
+                    name,
+                    command,
+                    folder: if folder.is_empty() {
+                        None
+                    } else {
+                        Some(PathBuf::from(folder))
+                    },
+                });
+            }
         } else if let Some(value) = line.strip_prefix("theme=") {
             state.preferences.theme = ThemeChoice::parse(value);
         } else if let Some(value) = line.strip_prefix("font_size=")
@@ -156,6 +193,7 @@ pub fn parse(content: &str) -> PersistedState {
         }
     }
     state.history.truncate(MAX_HISTORY);
+    state.build_configs.truncate(MAX_BUILD_CONFIGS);
     state.preferences.font_size = state
         .preferences
         .font_size
@@ -170,6 +208,7 @@ fn escape(input: &str) -> String {
             '\\' => out.push_str("\\\\"),
             '\n' => out.push_str("\\n"),
             '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
             other => out.push(other),
         }
     }
@@ -187,6 +226,7 @@ fn unescape(input: &str) -> String {
         match chars.next() {
             Some('n') => out.push('\n'),
             Some('r') => out.push('\r'),
+            Some('t') => out.push('\t'),
             Some('\\') => out.push('\\'),
             Some(other) => {
                 out.push('\\');
@@ -211,6 +251,18 @@ mod tests {
                 "cargo test".to_string(),
                 "echo \"linha 1\\nlinha 2\"".to_string(),
             ],
+            build_configs: vec![
+                BuildConfig {
+                    name: "Debug".to_string(),
+                    command: "cmake --build build\t--parallel".to_string(),
+                    folder: Some(PathBuf::from("/tmp/projeto com espaço")),
+                },
+                BuildConfig {
+                    name: "Global".to_string(),
+                    command: "make".to_string(),
+                    folder: None,
+                },
+            ],
             preferences: Preferences {
                 theme: ThemeChoice::Light,
                 font_size: 16,
@@ -227,7 +279,24 @@ mod tests {
         assert_eq!(parsed.last_folder, None);
         assert_eq!(parsed.last_command, "");
         assert_eq!(parsed.history, vec!["ls".to_string()]);
+        assert_eq!(parsed.build_configs, Vec::new());
         assert_eq!(parsed.preferences, Preferences::default());
+    }
+
+    #[test]
+    fn parses_build_configs_and_skips_invalid() {
+        let parsed = parse(
+            "build=Debug\tcargo build\t/tmp/a\nbuild=Release\tcargo build --release\nbuild=\tmake\nbuild=OnlyName\n",
+        );
+        assert_eq!(parsed.build_configs.len(), 2);
+        assert_eq!(parsed.build_configs[0].name, "Debug");
+        assert_eq!(parsed.build_configs[0].command, "cargo build");
+        assert_eq!(
+            parsed.build_configs[0].folder,
+            Some(PathBuf::from("/tmp/a"))
+        );
+        assert_eq!(parsed.build_configs[1].name, "Release");
+        assert_eq!(parsed.build_configs[1].folder, None);
     }
 
     #[test]
@@ -260,6 +329,11 @@ mod tests {
             last_folder: Some(PathBuf::from("/tmp/x")),
             last_command: "ls".to_string(),
             history: vec!["ls".to_string(), "pwd".to_string()],
+            build_configs: vec![BuildConfig {
+                name: "Build".to_string(),
+                command: "make".to_string(),
+                folder: Some(PathBuf::from("/tmp/x")),
+            }],
             preferences: Preferences {
                 theme: ThemeChoice::Dark,
                 font_size: 18,

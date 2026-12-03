@@ -9,7 +9,8 @@ use crate::editor::EditorState;
 use crate::fs::{FileNode, read_dir_nodes};
 use crate::lsp::{self, CompletionItem, LspClient, LspUpdate};
 use crate::persist::{
-    self, MAX_FONT_SIZE, MAX_HISTORY, MIN_FONT_SIZE, PersistedState, Preferences, ThemeChoice,
+    self, BuildConfig, MAX_BUILD_CONFIGS, MAX_FONT_SIZE, MAX_HISTORY, MIN_FONT_SIZE,
+    PersistedState, Preferences, ThemeChoice,
 };
 use crate::process::{OutputKind, ProcessEvent, RunningProcess};
 
@@ -52,6 +53,13 @@ struct CompletionState {
     items: Vec<CompletionItem>,
 }
 
+#[derive(Clone)]
+struct BuildConfigDialog {
+    name: String,
+    command: String,
+    folder: Option<PathBuf>,
+}
+
 #[derive(Clone, Debug)]
 struct ProjectSearchResult {
     path: PathBuf,
@@ -88,6 +96,8 @@ pub struct RustIdeApp {
     lsp: LspClient,
     completion: CompletionState,
     show_diagnostics: bool,
+    build_configs: Vec<BuildConfig>,
+    build_config_dialog: Option<BuildConfigDialog>,
 }
 
 impl Default for RustIdeApp {
@@ -96,6 +106,7 @@ impl Default for RustIdeApp {
         let persisted = persist::load();
         app.command_history = persisted.history;
         app.preferences = persisted.preferences;
+        app.build_configs = persisted.build_configs;
 
         if let Some(folder) = persisted.last_folder {
             if folder.is_dir() {
@@ -136,6 +147,8 @@ impl RustIdeApp {
             lsp: LspClient::default(),
             completion: CompletionState::default(),
             show_diagnostics: false,
+            build_configs: Vec::new(),
+            build_config_dialog: None,
         }
     }
 
@@ -144,6 +157,7 @@ impl RustIdeApp {
             last_folder: self.workspace_dir.clone(),
             last_command: self.command.trim().to_string(),
             history: self.command_history.clone(),
+            build_configs: self.build_configs.clone(),
             preferences: self.preferences,
         };
         if let Err(err) = persist::save(&state) {
@@ -479,6 +493,112 @@ impl RustIdeApp {
         self.file_dialog = Some(FileDialogState::DeleteConfirm { idx });
     }
 
+    fn shell_quote(value: &str) -> String {
+        if !value.is_empty()
+            && value
+                .chars()
+                .all(|ch| ch.is_ascii_alphanumeric() || "-_./:@%+,=".contains(ch))
+        {
+            value.to_string()
+        } else {
+            format!("'{}'", value.replace('\'', "'\\''"))
+        }
+    }
+
+    /// Detects the build system used in `dir` and returns the command to run.
+    fn project_build_command(dir: &Path) -> Option<String> {
+        let has = |name: &str| dir.join(name).is_file();
+
+        if has("CMakeLists.txt") {
+            if dir.join("build").join("CMakeCache.txt").is_file() {
+                return Some("cmake --build build".to_string());
+            }
+            return Some(
+                "cmake -S . -B build -DCMAKE_EXPORT_COMPILE_COMMANDS=ON && cmake --build build"
+                    .to_string(),
+            );
+        }
+        if has("Cargo.toml") {
+            return Some("cargo build".to_string());
+        }
+        if has("meson.build") {
+            if dir.join("build").join("build.ninja").is_file()
+                || dir.join("build").join("meson-private").is_dir()
+            {
+                return Some("meson compile -C build".to_string());
+            }
+            return Some("meson setup build && meson compile -C build".to_string());
+        }
+        if has("Makefile") || has("makefile") || has("GNUmakefile") {
+            return Some("make".to_string());
+        }
+        if has("build.ninja") {
+            return Some("ninja".to_string());
+        }
+        None
+    }
+
+    /// Builds a command to compile a single C, C++ or Rust source file.
+    fn single_file_build_command(
+        path: &Path,
+        workspace: Option<&Path>,
+    ) -> Option<(String, PathBuf)> {
+        let extension = path.extension()?.to_str()?.to_ascii_lowercase();
+        let (compiler, flags) = match extension.as_str() {
+            "c" => ("cc", "-std=c17"),
+            "cpp" | "cc" | "cxx" | "c++" => ("c++", "-std=c++17"),
+            "rs" => ("rustc", ""),
+            _ => return None,
+        };
+
+        let base = workspace
+            .map(Path::to_path_buf)
+            .or_else(|| path.parent().map(Path::to_path_buf))?;
+        let stem = path.file_stem()?.to_string_lossy().to_string();
+        let output = base.join("build").join(&stem);
+        let source = Self::shell_quote(&path.to_string_lossy());
+        let out = Self::shell_quote(&output.to_string_lossy());
+
+        let compile = if compiler == "rustc" {
+            format!("rustc {source} -o {out}")
+        } else {
+            format!("{compiler} {flags} -g -O0 -Wall -Wextra {source} -o {out}")
+        };
+        Some((format!("mkdir -p build && {compile}"), output))
+    }
+
+    fn current_build_folder(&self) -> Option<PathBuf> {
+        self.workspace_dir.clone().or_else(|| {
+            self.editor
+                .active_doc()
+                .and_then(|doc| doc.path.parent().map(Path::to_path_buf))
+        })
+    }
+
+    /// Configurações globais e as salvas para a pasta atual.
+    fn visible_build_configs(&self) -> Vec<BuildConfig> {
+        let folder = self.current_build_folder();
+        self.build_configs
+            .iter()
+            .filter(|config| match (&config.folder, &folder) {
+                (None, _) => true,
+                (Some(config_folder), Some(folder)) => config_folder == folder,
+                (Some(_), None) => false,
+            })
+            .cloned()
+            .collect()
+    }
+
+    fn spawn_command_in(&mut self, command: String, cwd: PathBuf) {
+        if command.trim().is_empty() {
+            return;
+        }
+        self.record_command(&command);
+        self.persist_state();
+        self.push_output(OutputKind::Command, &format!("$ {command}\n"));
+        self.process = Some(RunningProcess::spawn(command, cwd));
+    }
+
     fn run_command(&mut self) {
         if self.process.is_some() {
             return;
@@ -489,16 +609,195 @@ impl RustIdeApp {
             return;
         }
 
-        self.record_command(&command);
-        self.persist_state();
-
         let cwd = self
             .workspace_dir
             .clone()
             .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+        self.spawn_command_in(command, cwd);
+    }
 
-        self.push_output(OutputKind::Command, &format!("$ {command}\n"));
-        self.process = Some(RunningProcess::spawn(command, cwd));
+    fn compile_project(&mut self) {
+        if self.process.is_some() {
+            self.push_output(
+                OutputKind::Info,
+                "Já existe um comando em execução. Aguarde ou clique em Parar.\n",
+            );
+            return;
+        }
+
+        let Some(dir) = self.current_build_folder() else {
+            self.push_output(
+                OutputKind::Info,
+                "Abra uma pasta (ou um arquivo) para compilar o projeto.\n",
+            );
+            return;
+        };
+
+        let Some(command) = Self::project_build_command(&dir) else {
+            self.push_output(
+                OutputKind::Info,
+                "Nenhum sistema de build detectado (CMake, Cargo, Meson, Make ou Ninja). \
+                 Compilando o arquivo atual.\n",
+            );
+            self.compile_active_file();
+            return;
+        };
+
+        if !self.save_all_dirty() {
+            self.push_output(
+                OutputKind::Info,
+                "Compilação cancelada: não foi possível salvar todos os arquivos.\n",
+            );
+            return;
+        }
+
+        self.push_output(
+            OutputKind::Info,
+            &format!("Compilando projeto em {}...\n", dir.display()),
+        );
+        self.spawn_command_in(command, dir);
+    }
+
+    fn compile_active_file(&mut self) {
+        if self.process.is_some() {
+            self.push_output(
+                OutputKind::Info,
+                "Já existe um comando em execução. Aguarde ou clique em Parar.\n",
+            );
+            return;
+        }
+
+        let Some(idx) = self.editor.active else {
+            self.push_output(OutputKind::Info, "Nenhum arquivo aberto para compilar.\n");
+            return;
+        };
+        let Some(path) = self.editor.documents.get(idx).map(|doc| doc.path.clone()) else {
+            return;
+        };
+
+        let workspace = self.workspace_dir.clone();
+        let Some((command, output)) = Self::single_file_build_command(&path, workspace.as_deref())
+        else {
+            self.push_output(
+                OutputKind::Info,
+                "Compilação de arquivo único suportada para C, C++ e Rust.\n\
+                 Para cabeçalhos, compile o projeto.\n",
+            );
+            return;
+        };
+
+        if !self.save_all_dirty() {
+            self.push_output(
+                OutputKind::Info,
+                "Compilação cancelada: não foi possível salvar os arquivos.\n",
+            );
+            return;
+        }
+
+        let cwd = workspace
+            .or_else(|| path.parent().map(Path::to_path_buf))
+            .unwrap_or_else(|| PathBuf::from("."));
+        self.push_output(
+            OutputKind::Info,
+            &format!(
+                "Compilando {}...\nBinário: {}\n",
+                path.display(),
+                output.display()
+            ),
+        );
+        self.spawn_command_in(command, cwd);
+    }
+
+    fn open_build_config_dialog(&mut self) {
+        let folder = self.current_build_folder();
+        let default_command = if !self.command.trim().is_empty() {
+            self.command.trim().to_string()
+        } else {
+            folder
+                .as_deref()
+                .and_then(Self::project_build_command)
+                .unwrap_or_default()
+        };
+        self.build_config_dialog = Some(BuildConfigDialog {
+            name: "Build".to_string(),
+            command: default_command,
+            folder,
+        });
+    }
+
+    fn save_build_config(&mut self, dialog: &BuildConfigDialog) {
+        let name = dialog.name.trim();
+        let command = dialog.command.trim();
+        if name.is_empty() || command.is_empty() {
+            self.push_output(
+                OutputKind::Error,
+                "Informe nome e comando da configuração de build.\n",
+            );
+            return;
+        }
+
+        let config = BuildConfig {
+            name: name.to_string(),
+            command: command.to_string(),
+            folder: dialog.folder.clone(),
+        };
+        if let Some(existing) = self
+            .build_configs
+            .iter_mut()
+            .find(|item| item.name == config.name && item.folder == config.folder)
+        {
+            *existing = config;
+        } else {
+            self.build_configs.push(config);
+            if self.build_configs.len() > MAX_BUILD_CONFIGS {
+                let excess = self.build_configs.len() - MAX_BUILD_CONFIGS;
+                self.build_configs.drain(0..excess);
+            }
+        }
+        self.build_config_dialog = None;
+        self.persist_state();
+        self.push_output(
+            OutputKind::Info,
+            &format!("Configuração de build \"{name}\" salva.\n"),
+        );
+    }
+
+    fn remove_build_config(&mut self, name: &str, folder: &Option<PathBuf>) {
+        self.build_configs
+            .retain(|config| !(config.name == name && &config.folder == folder));
+        self.persist_state();
+        self.push_output(
+            OutputKind::Info,
+            &format!("Configuração de build \"{name}\" removida.\n"),
+        );
+    }
+
+    fn run_build_config(&mut self, config: BuildConfig) {
+        if self.process.is_some() {
+            self.push_output(
+                OutputKind::Info,
+                "Já existe um comando em execução. Aguarde ou clique em Parar.\n",
+            );
+            return;
+        }
+        if !self.save_all_dirty() {
+            self.push_output(
+                OutputKind::Info,
+                "Build cancelado: não foi possível salvar os arquivos.\n",
+            );
+            return;
+        }
+
+        let cwd = config
+            .folder
+            .clone()
+            .or_else(|| self.current_build_folder())
+            .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+        self.push_output(
+            OutputKind::Info,
+            &format!("Executando build \"{}\"...\n", config.name),
+        );
+        self.spawn_command_in(config.command, cwd);
     }
 
     fn poll_process(&mut self) {
@@ -714,17 +1013,20 @@ impl RustIdeApp {
     }
 
     fn handle_shortcuts(&mut self, ctx: &egui::Context) {
-        let (ctrl_o, ctrl_s, ctrl_w, ctrl_enter, ctrl_f, ctrl_shift_f) = ctx.input(|i| {
-            let ctrl = i.modifiers.ctrl || i.modifiers.command;
-            (
-                ctrl && i.key_pressed(egui::Key::O),
-                ctrl && i.key_pressed(egui::Key::S),
-                ctrl && i.key_pressed(egui::Key::W),
-                ctrl && i.key_pressed(egui::Key::Enter),
-                ctrl && !i.modifiers.shift && i.key_pressed(egui::Key::F),
-                ctrl && i.modifiers.shift && i.key_pressed(egui::Key::F),
-            )
-        });
+        let (ctrl_o, ctrl_s, ctrl_w, ctrl_enter, ctrl_f, ctrl_shift_f, ctrl_b, ctrl_shift_b) = ctx
+            .input(|i| {
+                let ctrl = i.modifiers.ctrl || i.modifiers.command;
+                (
+                    ctrl && i.key_pressed(egui::Key::O),
+                    ctrl && i.key_pressed(egui::Key::S),
+                    ctrl && i.key_pressed(egui::Key::W),
+                    ctrl && i.key_pressed(egui::Key::Enter),
+                    ctrl && !i.modifiers.shift && i.key_pressed(egui::Key::F),
+                    ctrl && i.modifiers.shift && i.key_pressed(egui::Key::F),
+                    ctrl && !i.modifiers.shift && i.key_pressed(egui::Key::B),
+                    ctrl && i.modifiers.shift && i.key_pressed(egui::Key::B),
+                )
+            });
         // Consome os atalhos do LSP para não inserir espaço no editor.
         let ctrl_space = ctx.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, egui::Key::Space));
         let f12 = ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::F12));
@@ -740,6 +1042,12 @@ impl RustIdeApp {
         }
         if ctrl_enter {
             self.run_command();
+        }
+        if ctrl_b {
+            self.compile_project();
+        }
+        if ctrl_shift_b {
+            self.compile_active_file();
         }
         if ctrl_f {
             self.find.open = true;
@@ -1200,6 +1508,59 @@ impl RustIdeApp {
         self.show_diagnostics = open;
         if let Some((path, line, character)) = jump {
             self.jump_to_position(path, line, character);
+        }
+    }
+
+    fn show_build_config_modal(&mut self, ctx: &egui::Context) {
+        let Some(dialog) = self.build_config_dialog.clone() else {
+            return;
+        };
+
+        let mut name = dialog.name.clone();
+        let mut command = dialog.command.clone();
+        let mut save = false;
+        let mut cancel = false;
+
+        egui::Modal::new(egui::Id::unique("build_config_modal")).show(ctx, |ui| {
+            ui.set_width(540.0);
+            ui.heading("Configuração de build");
+            ui.add_space(8.0);
+            ui.label("Nome:");
+            ui.add(egui::TextEdit::singleline(&mut name).desired_width(f32::INFINITY));
+            ui.label("Comando:");
+            ui.add(
+                egui::TextEdit::singleline(&mut command)
+                    .desired_width(f32::INFINITY)
+                    .hint_text("ex: cmake --build build"),
+            );
+            if let Some(folder) = &dialog.folder {
+                ui.label(format!("Pasta: {}", folder.display()));
+            }
+            ui.add_space(12.0);
+            ui.horizontal(|ui| {
+                if ui.button("Salvar").clicked() {
+                    save = true;
+                }
+                if ui.button("Cancelar").clicked() {
+                    cancel = true;
+                }
+            });
+        });
+
+        if let Some(current) = self.build_config_dialog.as_mut() {
+            current.name = name.clone();
+            current.command = command.clone();
+        }
+
+        if save {
+            let updated = BuildConfigDialog {
+                name,
+                command,
+                folder: dialog.folder,
+            };
+            self.save_build_config(&updated);
+        } else if cancel {
+            self.build_config_dialog = None;
         }
     }
 
@@ -1719,6 +2080,45 @@ impl eframe::App for RustIdeApp {
                     }
                 });
 
+                ui.menu_button("Compilar", |ui| {
+                    if ui.button("Compilar projeto (Ctrl+B)").clicked() {
+                        self.compile_project();
+                        ui.close();
+                    }
+                    if ui.button("Compilar arquivo atual (Ctrl+Shift+B)").clicked() {
+                        self.compile_active_file();
+                        ui.close();
+                    }
+
+                    let configs = self.visible_build_configs();
+                    ui.separator();
+                    if configs.is_empty() {
+                        ui.label("Nenhuma configuração salva para esta pasta.");
+                    } else {
+                        for config in &configs {
+                            if ui.button(format!("Build: {}", config.name)).clicked() {
+                                self.run_build_config(config.clone());
+                                ui.close();
+                            }
+                        }
+                    }
+                    ui.separator();
+                    if ui.button("Salvar comando como configuração...").clicked() {
+                        self.open_build_config_dialog();
+                        ui.close();
+                    }
+                    if !configs.is_empty() {
+                        ui.menu_button("Remover configuração", |ui| {
+                            for config in &configs {
+                                if ui.button(&config.name).clicked() {
+                                    self.remove_build_config(&config.name, &config.folder);
+                                    ui.close();
+                                }
+                            }
+                        });
+                    }
+                });
+
                 ui.menu_button("LSP", |ui| {
                     if ui.button("Completar (Ctrl+Espaço)").clicked() {
                         let ctx = ui.ctx().clone();
@@ -1784,6 +2184,19 @@ impl eframe::App for RustIdeApp {
                     ui.heading("Saída");
                     if ui.button("Limpar").clicked() {
                         self.clear_output();
+                    }
+                    let running = self.process.is_some();
+                    if ui
+                        .add_enabled(!running, egui::Button::new("Compilar projeto"))
+                        .clicked()
+                    {
+                        self.compile_project();
+                    }
+                    if ui
+                        .add_enabled(!running, egui::Button::new("Compilar arquivo"))
+                        .clicked()
+                    {
+                        self.compile_active_file();
                     }
                     if !self.command_history.is_empty() {
                         let history = self.command_history.clone();
@@ -2072,6 +2485,7 @@ impl eframe::App for RustIdeApp {
         self.show_completion_window(ui.ctx());
         self.show_diagnostics_window(ui.ctx());
         self.show_project_search_window(ui.ctx());
+        self.show_build_config_modal(ui.ctx());
         self.show_file_dialog_modal(ui.ctx());
         self.show_pending_action_modal(ui.ctx());
     }
@@ -2173,6 +2587,133 @@ mod tests {
         assert_eq!(RustIdeApp::word_prefix_start(&chars, 11), 4);
         assert_eq!(RustIdeApp::word_prefix_start(&chars, 0), 0);
         assert_eq!(RustIdeApp::word_prefix_start(&chars, 999), 4);
+    }
+
+    #[test]
+    fn quotes_shell_arguments() {
+        assert_eq!(RustIdeApp::shell_quote("/tmp/a.cpp"), "/tmp/a.cpp");
+        assert_eq!(RustIdeApp::shell_quote("/tmp/a b.cpp"), "'/tmp/a b.cpp'");
+        assert_eq!(RustIdeApp::shell_quote("a'b"), "'a'\\''b'");
+        assert_eq!(RustIdeApp::shell_quote(""), "''");
+    }
+
+    #[test]
+    fn detects_project_build_systems() {
+        let base = std::env::temp_dir().join(format!(
+            "rustide-build-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&base).unwrap();
+
+        let cmake = base.join("cmake");
+        std::fs::create_dir_all(&cmake).unwrap();
+        std::fs::write(cmake.join("CMakeLists.txt"), "").unwrap();
+        assert_eq!(
+            RustIdeApp::project_build_command(&cmake).as_deref(),
+            Some("cmake -S . -B build -DCMAKE_EXPORT_COMPILE_COMMANDS=ON && cmake --build build")
+        );
+
+        let cmake_built = base.join("cmake_built");
+        std::fs::create_dir_all(cmake_built.join("build")).unwrap();
+        std::fs::write(cmake_built.join("CMakeLists.txt"), "").unwrap();
+        std::fs::write(cmake_built.join("build").join("CMakeCache.txt"), "").unwrap();
+        assert_eq!(
+            RustIdeApp::project_build_command(&cmake_built).as_deref(),
+            Some("cmake --build build")
+        );
+
+        let cargo = base.join("cargo");
+        std::fs::create_dir_all(&cargo).unwrap();
+        std::fs::write(cargo.join("Cargo.toml"), "").unwrap();
+        assert_eq!(
+            RustIdeApp::project_build_command(&cargo).as_deref(),
+            Some("cargo build")
+        );
+
+        let meson = base.join("meson");
+        std::fs::create_dir_all(meson.join("build")).unwrap();
+        std::fs::write(meson.join("meson.build"), "").unwrap();
+        std::fs::write(meson.join("build").join("build.ninja"), "").unwrap();
+        assert_eq!(
+            RustIdeApp::project_build_command(&meson).as_deref(),
+            Some("meson compile -C build")
+        );
+
+        let make = base.join("make");
+        std::fs::create_dir_all(&make).unwrap();
+        std::fs::write(make.join("Makefile"), "").unwrap();
+        assert_eq!(
+            RustIdeApp::project_build_command(&make).as_deref(),
+            Some("make")
+        );
+
+        let ninja = base.join("ninja");
+        std::fs::create_dir_all(&ninja).unwrap();
+        std::fs::write(ninja.join("build.ninja"), "").unwrap();
+        assert_eq!(
+            RustIdeApp::project_build_command(&ninja).as_deref(),
+            Some("ninja")
+        );
+
+        let empty = base.join("empty");
+        std::fs::create_dir_all(&empty).unwrap();
+        assert_eq!(RustIdeApp::project_build_command(&empty), None);
+
+        let _ = std::fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn builds_single_file_command() {
+        let path = PathBuf::from("/tmp/projeto/main.cpp");
+        let (command, output) =
+            RustIdeApp::single_file_build_command(&path, Some(Path::new("/tmp/projeto"))).unwrap();
+        assert!(command.starts_with("mkdir -p build && c++ -std=c++17"));
+        assert!(command.contains("/tmp/projeto/main.cpp"));
+        assert_eq!(output, PathBuf::from("/tmp/projeto/build/main"));
+
+        let (command, _) =
+            RustIdeApp::single_file_build_command(Path::new("/tmp/x/main.c"), None).unwrap();
+        assert!(command.contains("cc -std=c17"));
+
+        let (command, _) =
+            RustIdeApp::single_file_build_command(Path::new("/tmp/x/main.rs"), None).unwrap();
+        assert!(command.contains("rustc"));
+
+        assert!(RustIdeApp::single_file_build_command(Path::new("/tmp/x/main.h"), None).is_none());
+    }
+
+    #[test]
+    fn filters_build_configs_by_folder() {
+        let mut app = RustIdeApp::new_empty();
+        app.workspace_dir = Some(PathBuf::from("/proj/a"));
+        app.build_configs = vec![
+            BuildConfig {
+                name: "A".to_string(),
+                command: "make".to_string(),
+                folder: Some(PathBuf::from("/proj/a")),
+            },
+            BuildConfig {
+                name: "B".to_string(),
+                command: "make".to_string(),
+                folder: Some(PathBuf::from("/proj/b")),
+            },
+            BuildConfig {
+                name: "G".to_string(),
+                command: "make".to_string(),
+                folder: None,
+            },
+        ];
+
+        let names: Vec<String> = app
+            .visible_build_configs()
+            .into_iter()
+            .map(|config| config.name)
+            .collect();
+        assert_eq!(names, vec!["A".to_string(), "G".to_string()]);
     }
 
     #[test]

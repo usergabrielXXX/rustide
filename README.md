@@ -48,15 +48,15 @@ O projeto é um workspace com um único crate: `crates/rustide-ui`.
 |---|---|
 | Compilação (`cargo check`) | ✅ OK |
 | Clippy | ✅ sem avisos |
-| Testes | ✅ 29 testes (27 unitários + 2 de integração com clangd, ignorados por padrão) |
+| Testes | ✅ 34 testes (32 unitários + 2 de integração com clangd, ignorados por padrão) |
 | Formatação (`cargo fmt --check`) | ✅ OK (sem diferenças) |
 | Versionamento | ✅ git local, branch `main`, sem remote |
 | Binário debug | ✅ atualizado em 02/12/2026 |
 | Tamanho de `target/` | 4,0 GB (cache de build, regenerável) |
-| Código-fonte | 4331 linhas em 8 módulos Rust (`app`, `editor`, `fs`, `highlight`, `lsp`, `persist`, `process`, `main`) |
+| Código-fonte | 4946 linhas em 8 módulos Rust (`app`, `editor`, `fs`, `highlight`, `lsp`, `persist`, `process`, `main`) |
 | Documentação | este README + `PROGRESSO.md` |
 
-> O binário `target/debug/rustide-ui` foi recompilado em 02/12/2026 04:16 e reflete o fonte atual.
+> O binário `target/debug/rustide-ui` foi recompilado em 02/12/2026 22:09 e reflete o fonte atual.
 
 ---
 
@@ -168,6 +168,22 @@ rustide/
 
 Para habilitar, instale o clangd (por exemplo, `sudo apt install clangd`). Sem ele, os demais recursos continuam funcionando.
 
+### 4.10 Compilação e configurações de build
+
+- Menu `Compilar` com `Compilar projeto (Ctrl+B)` e `Compilar arquivo atual (Ctrl+Shift+B)`; os mesmos botões ficam no painel de saída.
+- **Detecção automática do sistema de build** na pasta atual:
+  - `CMakeLists.txt` → `cmake --build build` (ou configure com `cmake -S . -B build -DCMAKE_EXPORT_COMPILE_COMMANDS=ON && cmake --build build` quando ainda não há build);
+  - `Cargo.toml` → `cargo build`;
+  - `meson.build` → `meson compile -C build` (com `meson setup build` quando necessário);
+  - `Makefile`/`makefile`/`GNUmakefile` → `make`;
+  - `build.ninja` → `ninja`.
+- Sem sistema de build detectado, `Compilar projeto` recorre à compilação do arquivo atual.
+- **Arquivo único:** C (`cc -std=c17`), C++ (`c++ -std=c++17`) e Rust (`rustc`) geram o binário em `build/<nome-do-arquivo>`; cabeçalhos e outras extensões pedem compilação pelo projeto.
+- Antes de compilar, todos os arquivos sujos são salvos; com um comando em execução, a ação é recusada com aviso.
+- **Configurações nomeadas:** `Compilar → Salvar comando como configuração...` grava nome, comando e pasta no `state.conf`; ficam disponíveis no menu e podem ser removidas.
+- Configurações sem pasta valem para qualquer projeto (globais); configurações com pasta aparecem apenas no projeto correspondente.
+- Limite de 20 configurações salvas; nomes repetidos na mesma pasta são atualizados em vez de duplicados.
+
 ---
 
 ## 5. Pontos fortes
@@ -180,7 +196,7 @@ Para habilitar, instale o clangd (por exemplo, `sudo apt install clangd`). Sem e
 6. **Compilação incremental rápida:** `cargo check`/`clippy` terminam em poucos segundos com o cache atual.
 7. **Clippy limpo:** nenhum aviso no estado atual.
 8. **Layout já próximo de uma IDE:** menu, árvore, editor e console separados.
-9. **Execução flexível:** como usa o shell, aceita Cargo, CMake, Make, scripts etc. sem integração específica.
+9. **Execução e build flexíveis:** como usa o shell, aceita Cargo, CMake, Make, scripts etc.; além disso, detecta o sistema de build e oferece compilação de projeto/arquivo com um clique.
 10. **Base boa para evoluir:** a estrutura atual permite adicionar árvore recursiva, abas, LSP e DAP sem reescrever tudo.
 11. **Sem GitHub/remote:** projeto pessoal, sem dependência de serviços externos.
 12. **Versionamento local e formatação:** repositório git na branch `main`, sem remote, e código formatado com rustfmt.
@@ -197,14 +213,14 @@ Para habilitar, instale o clangd (por exemplo, `sudo apt install clangd`). Sem e
 - Sem DAP/debug (breakpoints, step, variáveis).
 - Busca no projeto é textual simples (sem regex/replace em lote).
 - Sem “Novo projeto”. (Operações básicas de arquivo já existem: novo, salvar como, renomear, excluir.)
-- Sem modelo de projeto/workspace (build system, targets, configurações).
+- Modelo de projeto/workspace parcial: há detecção de sistema de build e configurações de build salvas, mas ainda sem targets, perfis ou “Novo projeto”.
 - Sem terminal integrado.
 - Sem plugins/extensões.
 - Barra de status mostra linha/coluna, seleção, encoding e fim de linha, mas ainda não permite alternar o fim de linha ou o encoding.
 
 ### 6.2 UX e edição
 
-- Atalhos implementados: `Ctrl+O` (abrir pasta), `Ctrl+S` (salvar), `Ctrl+W` (fechar aba), `Ctrl+F` (buscar), `Ctrl+Shift+F` (buscar no projeto), `Ctrl+Enter` (executar comando), `Ctrl+Espaço` (completion via clangd) e `F12` (ir para definição).
+- Atalhos implementados: `Ctrl+O` (abrir pasta), `Ctrl+S` (salvar), `Ctrl+W` (fechar aba), `Ctrl+F` (buscar), `Ctrl+Shift+F` (buscar no projeto), `Ctrl+Enter` (executar comando), `Ctrl+B` (compilar projeto), `Ctrl+Shift+B` (compilar arquivo atual), `Ctrl+Espaço` (completion via clangd) e `F12` (ir para definição).
 - Preferências cobrem tema e tamanho de fonte; ainda não há escolha de família de fonte, espaçamento ou layout.
 - Editor do egui ainda é limitado para uso intenso: seleção, IME, acessibilidade e arquivos grandes não têm o mesmo nível de maturidade de editores dedicados.
 
@@ -212,7 +228,7 @@ Para habilitar, instale o clangd (por exemplo, `sudo apt install clangd`). Sem e
 
 - Não há **timeout automático**; o encerramento depende do usuário clicar em `Parar`.
 - Usa `bash -lc`, que carrega o perfil de login do shell; o ambiente pode variar.
-- Histórico de comandos é global (últimos 50), sem configurações de build salvas por projeto.
+- Histórico de comandos é global (últimos 50); configurações de build salvas existem, mas ainda não há targets/perfis nem detecção de múltiplos build systems na mesma pasta.
 
 ### 6.4 Robustez e tratamento de erros
 
@@ -224,7 +240,7 @@ Para habilitar, instale o clangd (por exemplo, `sudo apt install clangd`). Sem e
 
 ### 6.5 Engenharia e processo
 
-- **Cobertura de testes ainda limitada:** 27 testes unitários + 2 de integração com clangd (ignorados por padrão); não há testes de UI automatizados.
+- **Cobertura de testes ainda limitada:** 32 testes unitários + 2 de integração com clangd (ignorados por padrão); não há testes de UI automatizados.
 - Hook de pre-commit local roda `fmt`, Clippy e testes antes de cada commit; ainda não há CI externo.
 - Histórico git ainda curto: primeiro commit em 02/12/2026; sem remote por decisão.
 - README e planilha de melhorias precisam ser mantidos sincronizados com o código.
@@ -288,7 +304,7 @@ Para habilitar, instale o clangd (por exemplo, `sudo apt install clangd`). Sem e
 
 - [x] Integração com `clangd` (LSP): diagnósticos, completion, go-to-definition.
 - [ ] Integração DAP para debug (provavelmente via `gdb`/`lldb`).
-- [ ] Modelo de projeto/workspace com configurações de build.
+- [x] Modelo de projeto/workspace com configurações de build salvas.
 - [ ] Sistema de plugins.
 
 ---
@@ -350,6 +366,7 @@ git config core.hooksPath .githooks
 | 02/12/2026 | M17 concluído: abas para múltiplos arquivos abertos, cada um com estado de modificado. |
 | 02/12/2026 | P2 concluído: destaque de sintaxe, busca no arquivo/projeto, barra de status, persistência, preferências, aviso para binários/não UTF-8 e hook de pre-commit. |
 | 02/12/2026 | M29 concluído: integração com clangd via LSP (diagnósticos, completion com `Ctrl+Espaço` e ir para definição com `F12`). |
+| 02/12/2026 | M31 concluído: compilação de projeto com detecção de CMake/Cargo/Meson/Make/Ninja, compilação de arquivo único, atalhos `Ctrl+B`/`Ctrl+Shift+B` e configurações de build nomeadas por pasta. |
 
 ---
 
