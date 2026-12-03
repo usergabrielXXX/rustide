@@ -1,9 +1,9 @@
 # Progresso — RustIDE
 
 > Arquivo de acompanhamento do desenvolvimento. Atualizado ao final de cada etapa concluída.
-> **Última atualização:** 2026-12-02 11:20
-> **Fase atual:** P2 em andamento — M18–M23 concluídos
-> **Próxima ação:** M24 — barra de status (linha/coluna, encoding, fim de linha).
+> **Última atualização:** 2026-12-02 11:35
+> **Fase atual:** P2 em andamento — M18–M24 concluídos
+> **Próxima ação:** M25 — persistir última pasta, comandos e histórico de comandos.
 
 ---
 
@@ -42,7 +42,7 @@
 - [x] **M21** — Busca e substituição no arquivo aberto
 - [x] **M22** — Busca no projeto
 - [x] **M23** — Destaque de sintaxe
-- [ ] **M24** — Barra de status (linha/coluna, encoding, fim de linha)
+- [x] **M24** — Barra de status (linha/coluna, encoding, fim de linha)
 - [ ] **M25** — Persistir última pasta, comandos e histórico de comandos
 - [ ] **M26** — Tema, tamanho de fonte e preferências
 - [ ] **M27** — Tratar arquivos não UTF-8 e binários com aviso claro
@@ -236,6 +236,15 @@
 - `TextEdit` do editor usa layouter customizado via `crate::highlight::highlight`.
 - Sem dependências novas; destaque aplicado por extensão de arquivo.
 - Verificação: `cargo fmt --check` OK, `cargo clippy --workspace --all-targets -- -D warnings` OK, `cargo test --workspace` com 9 testes passando.
+
+### 2026-12-02 11:35 — M24 concluído
+
+- Adicionada barra de status fixa no rodapé, abaixo do painel de saída.
+- Exibe linha/coluna do cursor (caracteres, não bytes), quantidade selecionada e estado `Modificado`.
+- Exibe encoding (`UTF-8`/`UTF-8 (BOM)`) e fim de linha detectado (`LF`, `CRLF`, `CR` ou `Misto`).
+- Posição do cursor lida do `TextEditState` por caminho de arquivo, evitando troca de estado ao fechar abas.
+- Adicionados testes para cálculo de linha/coluna e detecção de fim de linha.
+- Verificação: `cargo fmt --check` OK, `cargo clippy --workspace --all-targets -- -D warnings` OK, `cargo test --workspace` com 11 testes passando.
 
 ---
 

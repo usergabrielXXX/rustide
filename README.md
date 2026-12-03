@@ -53,7 +53,7 @@ O projeto é um workspace com um único crate: `crates/rustide-ui`.
 | Versionamento | ✅ git local, branch `main`, sem remote |
 | Binário debug | ✅ atualizado em 02/12/2026 |
 | Tamanho de `target/` | 4,0 GB (cache de build, regenerável) |
-| Código-fonte | 2302 linhas em 6 módulos Rust (`app`, `editor`, `fs`, `highlight`, `process`, `main`) |
+| Código-fonte | 2399 linhas em 6 módulos Rust (`app`, `editor`, `fs`, `highlight`, `process`, `main`) |
 | Documentação | este README + `PROGRESSO.md` |
 
 > O binário `target/debug/rustide-ui` foi recompilado em 02/12/2026 04:16 e reflete o fonte atual.
@@ -89,7 +89,8 @@ rustide/
   - menu superior (`Arquivo`, `Ajuda`);
   - árvore de arquivos à esquerda (260 px, redimensionável);
   - editor central;
-  - painel de saída inferior (180 px, redimensionável).
+  - painel de saída inferior (180 px, redimensionável);
+  - barra de status no rodapé (linha/coluna, seleção, encoding e fim de linha).
 - Tema e widgets padrão do egui.
 
 ### 4.3 Abrir pasta
@@ -171,7 +172,7 @@ rustide/
 - Sem modelo de projeto/workspace (build system, targets, configurações).
 - Sem terminal integrado.
 - Sem plugins/extensões.
-- Sem status bar (linha/coluna, encoding, fim de linha).
+- Barra de status mostra linha/coluna, seleção, encoding e fim de linha, mas ainda não permite alternar o fim de linha ou o encoding.
 
 ### 6.2 UX e edição
 
@@ -249,6 +250,7 @@ rustide/
 - [x] “Salvar como”, “Novo arquivo”, renomear/excluir.
 - [x] Atalhos de teclado (abrir, salvar, executar, fechar aba).
 - [x] Detectar alteração externa do arquivo antes de salvar.
+- [x] Barra de status (linha/coluna, encoding, fim de linha).
 - [ ] Persistir última pasta/comandos.
 
 ### Prioridade 3 — IDE de verdade

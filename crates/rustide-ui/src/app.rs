@@ -451,6 +451,79 @@ impl RustIdeApp {
         clicked
     }
 
+    fn editor_id(path: &std::path::Path) -> egui::Id {
+        egui::Id::unique(("editor_text", path))
+    }
+
+    fn cursor_line_col(text: &str, char_index: usize) -> (usize, usize) {
+        let mut line = 1usize;
+        let mut column = 1usize;
+        for (i, ch) in text.chars().enumerate() {
+            if i >= char_index {
+                break;
+            }
+            if ch == '\n' {
+                line += 1;
+                column = 1;
+            } else {
+                column += 1;
+            }
+        }
+        (line, column)
+    }
+
+    fn detect_line_ending(text: &str) -> &'static str {
+        let crlf = text.matches("\r\n").count();
+        let lf = text.matches('\n').count() - crlf;
+        let cr = text.matches('\r').count() - crlf;
+        match (crlf > 0, lf > 0 || cr > 0) {
+            (true, true) => "Misto",
+            (true, false) => "CRLF",
+            (false, _) if cr > 0 => "CR",
+            _ => "LF",
+        }
+    }
+
+    fn status_bar_ui(&self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            let Some(doc) = self.editor.active_doc() else {
+                ui.label("Nenhum arquivo aberto");
+                return;
+            };
+
+            let editor_id = Self::editor_id(&doc.path);
+            let (line, column, selected) = egui::TextEdit::load_state(ui.ctx(), editor_id)
+                .and_then(|state| state.cursor.char_range())
+                .map(|range| {
+                    let range = range.as_sorted_char_range();
+                    let start = range.start.0;
+                    let end = range.end.0;
+                    let (line, column) = Self::cursor_line_col(&doc.text, start);
+                    (line, column, end.saturating_sub(start))
+                })
+                .unwrap_or((1, 1, 0));
+
+            ui.label(format!("Linha {line}, Coluna {column}"));
+            if selected > 0 {
+                ui.separator();
+                ui.label(format!("{selected} selecionado(s)"));
+            }
+            ui.separator();
+            if doc.text.starts_with('\u{feff}') {
+                ui.label("UTF-8 (BOM)");
+            } else {
+                ui.label("UTF-8");
+            }
+            ui.separator();
+            ui.label(Self::detect_line_ending(&doc.text));
+
+            if doc.dirty {
+                ui.separator();
+                ui.label("Modificado");
+            }
+        });
+    }
+
     fn handle_shortcuts(&mut self, ctx: &egui::Context) {
         let (ctrl_o, ctrl_s, ctrl_w, ctrl_enter, ctrl_f, ctrl_shift_f) = ctx.input(|i| {
             let ctrl = i.modifiers.ctrl || i.modifiers.command;
@@ -1160,6 +1233,10 @@ impl eframe::App for RustIdeApp {
             });
         });
 
+        egui::Panel::bottom("status_bar").show(ui, |ui| {
+            self.status_bar_ui(ui);
+        });
+
         egui::Panel::bottom("output_panel")
             .resizable(true)
             .default_size(180.0)
@@ -1318,7 +1395,7 @@ impl eframe::App for RustIdeApp {
                     }
 
                     if let Some(doc) = self.editor.documents.get_mut(idx) {
-                        let editor_id = egui::Id::unique(("editor_text", idx));
+                        let editor_id = Self::editor_id(&doc.path);
                         let path_str = doc.path.display().to_string();
                         let mut layouter =
                             |ui: &egui::Ui, text: &dyn egui::TextBuffer, wrap_width: f32| {
@@ -1459,5 +1536,25 @@ mod tests {
 
         assert!(app.output_bytes <= MAX_OUTPUT_BYTES);
         assert!(app.output.len() <= MAX_OUTPUT_CHUNKS);
+    }
+
+    #[test]
+    fn cursor_line_col_counts_chars() {
+        let text = "abc\ndef\n";
+        assert_eq!(RustIdeApp::cursor_line_col(text, 0), (1, 1));
+        assert_eq!(RustIdeApp::cursor_line_col(text, 3), (1, 4));
+        assert_eq!(RustIdeApp::cursor_line_col(text, 4), (2, 1));
+        assert_eq!(RustIdeApp::cursor_line_col(text, 8), (3, 1));
+        // índices além do fim ficam na última posição
+        assert_eq!(RustIdeApp::cursor_line_col(text, 999), (3, 1));
+    }
+
+    #[test]
+    fn detects_line_endings() {
+        assert_eq!(RustIdeApp::detect_line_ending(""), "LF");
+        assert_eq!(RustIdeApp::detect_line_ending("a\nb\n"), "LF");
+        assert_eq!(RustIdeApp::detect_line_ending("a\r\nb\r\n"), "CRLF");
+        assert_eq!(RustIdeApp::detect_line_ending("a\rb"), "CR");
+        assert_eq!(RustIdeApp::detect_line_ending("a\r\nb\nc"), "Misto");
     }
 }
