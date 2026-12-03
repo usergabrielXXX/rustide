@@ -2,6 +2,7 @@ mod app;
 mod editor;
 mod fs;
 mod highlight;
+mod persist;
 mod process;
 
 fn main() -> eframe::Result<()> {

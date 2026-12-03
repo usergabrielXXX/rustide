@@ -53,7 +53,7 @@ O projeto é um workspace com um único crate: `crates/rustide-ui`.
 | Versionamento | ✅ git local, branch `main`, sem remote |
 | Binário debug | ✅ atualizado em 02/12/2026 |
 | Tamanho de `target/` | 4,0 GB (cache de build, regenerável) |
-| Código-fonte | 2399 linhas em 6 módulos Rust (`app`, `editor`, `fs`, `highlight`, `process`, `main`) |
+| Código-fonte | 2694 linhas em 7 módulos Rust (`app`, `editor`, `fs`, `highlight`, `persist`, `process`, `main`) |
 | Documentação | este README + `PROGRESSO.md` |
 
 > O binário `target/debug/rustide-ui` foi recompilado em 02/12/2026 04:16 e reflete o fonte atual.
@@ -79,6 +79,7 @@ rustide/
             ├── editor.rs      # estado do editor
             ├── fs.rs          # árvore de arquivos
             ├── highlight.rs   # destaque de sintaxe
+            ├── persist.rs     # estado entre execuções
             └── process.rs     # execução assíncrona de comandos
 ```
 
@@ -139,6 +140,9 @@ rustide/
 - Cores por origem: comando em azul, stderr em vermelho, mensagens informativas em cinza.
 - Histórico limitado a 512 KiB / 4096 blocos, com botão `Limpar`.
 - Mostra o comando executado antes da saída.
+- Histórico dos últimos 50 comandos, acessível pelo seletor `Histórico`.
+- Ao reabrir, a IDE restaura a última pasta e o último comando digitado.
+- Estado salvo em `$XDG_CONFIG_HOME/rustide/state.conf` (ou `~/.config/rustide/state.conf`), sobrescrevível por `RUSTIDE_STATE_PATH`.
 
 ---
 
@@ -184,7 +188,7 @@ rustide/
 
 - Não há **timeout automático**; o encerramento depende do usuário clicar em `Parar`.
 - Usa `bash -lc`, que carrega o perfil de login do shell; o ambiente pode variar.
-- Não há histórico de comandos nem execução de configurações de build salvas.
+- Histórico de comandos é global (últimos 50), sem configurações de build salvas por projeto.
 
 ### 6.4 Robustez e tratamento de erros
 
@@ -251,7 +255,7 @@ rustide/
 - [x] Atalhos de teclado (abrir, salvar, executar, fechar aba).
 - [x] Detectar alteração externa do arquivo antes de salvar.
 - [x] Barra de status (linha/coluna, encoding, fim de linha).
-- [ ] Persistir última pasta/comandos.
+- [x] Persistir última pasta/comandos.
 
 ### Prioridade 3 — IDE de verdade
 

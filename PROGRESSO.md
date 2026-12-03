@@ -1,9 +1,9 @@
 # Progresso — RustIDE
 
 > Arquivo de acompanhamento do desenvolvimento. Atualizado ao final de cada etapa concluída.
-> **Última atualização:** 2026-12-02 11:35
-> **Fase atual:** P2 em andamento — M18–M24 concluídos
-> **Próxima ação:** M25 — persistir última pasta, comandos e histórico de comandos.
+> **Última atualização:** 2026-12-02 11:48
+> **Fase atual:** P2 em andamento — M18–M25 concluídos
+> **Próxima ação:** M26 — tema, tamanho de fonte e preferências.
 
 ---
 
@@ -43,7 +43,7 @@
 - [x] **M22** — Busca no projeto
 - [x] **M23** — Destaque de sintaxe
 - [x] **M24** — Barra de status (linha/coluna, encoding, fim de linha)
-- [ ] **M25** — Persistir última pasta, comandos e histórico de comandos
+- [x] **M25** — Persistir última pasta, comandos e histórico de comandos
 - [ ] **M26** — Tema, tamanho de fonte e preferências
 - [ ] **M27** — Tratar arquivos não UTF-8 e binários com aviso claro
 - [ ] **M28** — Hook de pre-commit local com fmt, clippy e testes
@@ -245,6 +245,16 @@
 - Posição do cursor lida do `TextEditState` por caminho de arquivo, evitando troca de estado ao fechar abas.
 - Adicionados testes para cálculo de linha/coluna e detecção de fim de linha.
 - Verificação: `cargo fmt --check` OK, `cargo clippy --workspace --all-targets -- -D warnings` OK, `cargo test --workspace` com 11 testes passando.
+
+### 2026-12-02 11:48 — M25 concluído
+
+- Novo módulo `persist` grava último folder, último comando e histórico em `state.conf`.
+- Caminho de configuração: `$RUSTIDE_STATE_PATH` → `$XDG_CONFIG_HOME/rustide/state.conf` → `~/.config/rustide/state.conf`.
+- Ao iniciar, restaura a última pasta (se existir) e o último comando digitado; pasta ausente gera aviso no painel.
+- Histórico com até 50 comandos, sem duplicatas, exibido no seletor `Histórico` do painel de saída.
+- Estado salvo ao abrir pasta, executar comando e fechar a janela.
+- Formato texto com escape de `\`, `\n` e `\r`, sem dependências novas.
+- Verificação: `cargo fmt --check` OK, `cargo clippy --workspace --all-targets -- -D warnings` OK, `cargo test --workspace` com 15 testes passando.
 
 ---
 

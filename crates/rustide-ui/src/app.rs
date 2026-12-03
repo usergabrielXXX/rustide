@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use crate::editor::EditorState;
 use crate::fs::{FileNode, read_dir_nodes};
+use crate::persist::{self, MAX_HISTORY, PersistedState};
 use crate::process::{OutputKind, ProcessEvent, RunningProcess};
 
 const MAX_OUTPUT_BYTES: usize = 512 * 1024;
@@ -58,7 +59,6 @@ struct ProjectSearchState {
     status: String,
 }
 
-#[derive(Default)]
 pub struct RustIdeApp {
     workspace_dir: Option<PathBuf>,
     file_tree: Vec<FileNode>,
@@ -66,6 +66,7 @@ pub struct RustIdeApp {
     output: VecDeque<OutputChunk>,
     output_bytes: usize,
     command: String,
+    command_history: Vec<String>,
     process: Option<RunningProcess>,
     pending_action: Option<PendingAction>,
     close_confirmed: bool,
@@ -75,7 +76,66 @@ pub struct RustIdeApp {
     pending_jump: Option<(PathBuf, usize, usize)>,
 }
 
+impl Default for RustIdeApp {
+    fn default() -> Self {
+        let mut app = Self::new_empty();
+        let persisted = persist::load();
+        app.command_history = persisted.history;
+
+        if let Some(folder) = persisted.last_folder {
+            if folder.is_dir() {
+                app.load_folder(folder);
+                app.push_output(OutputKind::Info, "Última pasta restaurada.\n");
+            } else {
+                app.push_output(
+                    OutputKind::Error,
+                    &format!("Última pasta não encontrada: {}\n", folder.display()),
+                );
+            }
+        }
+
+        app.command = persisted.last_command;
+        app
+    }
+}
+
 impl RustIdeApp {
+    fn new_empty() -> Self {
+        Self {
+            workspace_dir: None,
+            file_tree: Vec::new(),
+            editor: EditorState::default(),
+            output: VecDeque::new(),
+            output_bytes: 0,
+            command: String::new(),
+            command_history: Vec::new(),
+            process: None,
+            pending_action: None,
+            close_confirmed: false,
+            file_dialog: None,
+            find: FindBarState::default(),
+            project_search: ProjectSearchState::default(),
+            pending_jump: None,
+        }
+    }
+
+    fn persist_state(&self) {
+        let state = PersistedState {
+            last_folder: self.workspace_dir.clone(),
+            last_command: self.command.trim().to_string(),
+            history: self.command_history.clone(),
+        };
+        if let Err(err) = persist::save(&state) {
+            eprintln!("RustIDE: não foi possível salvar o estado: {err}");
+        }
+    }
+
+    fn record_command(&mut self, command: &str) {
+        self.command_history.retain(|item| item != command);
+        self.command_history.insert(0, command.to_string());
+        self.command_history.truncate(MAX_HISTORY);
+    }
+
     fn request_action(&mut self, action: PendingAction) {
         if self.editor.any_dirty() {
             self.pending_action = Some(action);
@@ -103,6 +163,7 @@ impl RustIdeApp {
     fn pick_and_load_folder(&mut self) {
         if let Some(path) = rfd::FileDialog::new().pick_folder() {
             self.load_folder(path);
+            self.persist_state();
         }
     }
 
@@ -338,6 +399,9 @@ impl RustIdeApp {
         if command.is_empty() {
             return;
         }
+
+        self.record_command(&command);
+        self.persist_state();
 
         let cwd = self
             .workspace_dir
@@ -1162,14 +1226,19 @@ impl eframe::App for RustIdeApp {
         }
 
         if self.close_confirmed {
+            self.persist_state();
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             return;
         }
 
-        if ctx.input(|i| i.viewport().close_requested()) && self.editor.any_dirty() {
-            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-            if self.pending_action.is_none() {
-                self.pending_action = Some(PendingAction::CloseApp);
+        if ctx.input(|i| i.viewport().close_requested()) {
+            if self.editor.any_dirty() {
+                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+                if self.pending_action.is_none() {
+                    self.pending_action = Some(PendingAction::CloseApp);
+                }
+            } else {
+                self.persist_state();
             }
         }
 
@@ -1245,6 +1314,19 @@ impl eframe::App for RustIdeApp {
                     ui.heading("Saída");
                     if ui.button("Limpar").clicked() {
                         self.clear_output();
+                    }
+                    if !self.command_history.is_empty() {
+                        let history = self.command_history.clone();
+                        egui::ComboBox::from_id_salt("command_history")
+                            .selected_text("Histórico")
+                            .width(220.0)
+                            .show_ui(ui, |ui| {
+                                for item in &history {
+                                    if ui.selectable_label(false, item).clicked() {
+                                        self.command = item.clone();
+                                    }
+                                }
+                            });
                     }
                 });
                 ui.horizontal(|ui| {
@@ -1528,7 +1610,7 @@ mod tests {
 
     #[test]
     fn limits_output_growth() {
-        let mut app = RustIdeApp::default();
+        let mut app = RustIdeApp::new_empty();
 
         for _ in 0..(MAX_OUTPUT_BYTES / 1024 + 10) {
             app.push_output(OutputKind::Stdout, &"x".repeat(1024));
@@ -1536,6 +1618,26 @@ mod tests {
 
         assert!(app.output_bytes <= MAX_OUTPUT_BYTES);
         assert!(app.output.len() <= MAX_OUTPUT_CHUNKS);
+    }
+
+    #[test]
+    fn command_history_dedupes_and_caps() {
+        let mut app = RustIdeApp::new_empty();
+        app.record_command("a");
+        app.record_command("b");
+        app.record_command("a");
+        assert_eq!(app.command_history, vec!["a".to_string(), "b".to_string()]);
+
+        for i in 0..(MAX_HISTORY + 10) {
+            app.record_command(&format!("cmd{i}"));
+        }
+        assert_eq!(app.command_history.len(), MAX_HISTORY);
+        let expected = format!("cmd{}", MAX_HISTORY + 9);
+        assert_eq!(
+            app.command_history.first().map(String::as_str),
+            Some(expected.as_str())
+        );
+        assert!(!app.command_history.iter().any(|item| item == "a"));
     }
 
     #[test]
