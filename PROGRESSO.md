@@ -333,11 +333,19 @@
 - Testes novos: framing DAP, parsing de pilha/escopos/variáveis/threads, argumentos com aspas e integração real com gdb (ignorada por padrão).
 - Verificação: `cargo fmt --check` OK, `cargo clippy --workspace --all-targets -- -D warnings` OK, `cargo test --workspace` com 40 testes (37 passando + 3 ignorados).
 
+### 2026-12-02 22:33 — repositório publicado no GitHub
+
+- Remote `origin` adicionado: `git@github.com:usergabrielXXX/rustide.git`.
+- Autenticação SSH verificada; repositório remoto estava vazio.
+- Branch `main` enviada com `git push -u origin main`; tracking configurado.
+- Decisão anterior de manter o projeto apenas local foi revista a pedido do autor.
+- Documentação atualizada para refletir o remote e a sincronização.
+
 ---
 
 ## Decisões
 
-- Versionamento **somente local**; nenhum remote foi configurado.
+- Versionamento com remote `origin` no GitHub (`git@github.com:usergabrielXXX/rustide.git`), branch `main` sincronizada; a decisão inicial de manter apenas local foi revista.
 - Identidade git local configurada: `Gabriel <gabriel@localhost>` (pode ser ajustada depois).
 - `target/` permanece fora do repositório por ser cache regenerável.
 - Hook de pre-commit versionado em `.githooks/` e ativado com `core.hooksPath`, sem depender de CI externo.

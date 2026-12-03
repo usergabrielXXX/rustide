@@ -50,7 +50,7 @@ O projeto é um workspace com um único crate: `crates/rustide-ui`.
 | Clippy | ✅ sem avisos |
 | Testes | ✅ 40 testes (37 unitários + 3 de integração ignorados por padrão: 2 com clangd e 1 com gdb) |
 | Formatação (`cargo fmt --check`) | ✅ OK (sem diferenças) |
-| Versionamento | ✅ git local, branch `main`, sem remote |
+| Versionamento | ✅ git na branch `main`, com remote `origin` no GitHub |
 | Binário debug | ✅ atualizado em 02/12/2026 |
 | Tamanho de `target/` | 4,0 GB (cache de build, regenerável) |
 | Código-fonte | 6879 linhas em 9 módulos Rust (`app`, `dap`, `editor`, `fs`, `highlight`, `lsp`, `persist`, `process`, `main`) |
@@ -215,8 +215,8 @@ Para habilitar, instale o GDB 14+ (`sudo apt install gdb`) ou o `lldb-dap`. Sem 
 9. **Execução e build flexíveis:** como usa o shell, aceita Cargo, CMake, Make, scripts etc.; além disso, detecta o sistema de build e oferece compilação de projeto/arquivo com um clique.
 10. **Base boa para evoluir:** a estrutura atual permite adicionar árvore recursiva, abas, LSP, DAP e terminal sem reescrever tudo.
 11. **Depuração nativa via DAP:** breakpoints, step, pilha e variáveis funcionam com o `gdb` do sistema, sem embutir um depurador.
-12. **Sem GitHub/remote:** projeto pessoal, sem dependência de serviços externos.
-13. **Versionamento local e formatação:** repositório git na branch `main`, sem remote, e código formatado com rustfmt.
+12. **GitHub como remote:** histórico versionado localmente e publicado em `git@github.com:usergabrielXXX/rustide.git`.
+13. **Versionamento e formatação:** branch `main` sincronizada com `origin`, e código formatado com rustfmt.
 
 ---
 
@@ -259,7 +259,7 @@ Para habilitar, instale o GDB 14+ (`sudo apt install gdb`) ou o `lldb-dap`. Sem 
 
 - **Cobertura de testes ainda limitada:** 37 testes unitários + 3 de integração ignorados por padrão (2 com clangd e 1 com gdb); não há testes de UI automatizados.
 - Hook de pre-commit local roda `fmt`, Clippy e testes antes de cada commit; ainda não há CI externo.
-- Histórico git ainda curto: primeiro commit em 02/12/2026; sem remote por decisão.
+- Histórico git ainda curto: primeiro commit em 02/12/2026; remote `origin` configurado no GitHub.
 - README e planilha de melhorias precisam ser mantidos sincronizados com o código.
 - Ainda falta ampliar cobertura de testes para filesystem/UI e cenários de integração.
 - `target/` ocupa 4,0 GB; é regenerável, mas pesa em backups.
@@ -284,7 +284,7 @@ Para habilitar, instale o GDB 14+ (`sudo apt install gdb`) ou o `lldb-dap`. Sem 
 
 ### Prioridade 0 — higiene do projeto
 
-- [x] `git init` **local** (sem remote/GitHub) e primeiro commit.
+- [x] `git init` local e primeiro commit (remote GitHub adicionado depois).
 - [x] Rodar `cargo fmt --all`.
 - [x] Rodar `cargo build` para atualizar o binário.
 - [x] Revisar o `.gitignore` (já ignora `/target`).
@@ -385,12 +385,13 @@ git config core.hooksPath .githooks
 | 02/12/2026 | M29 concluído: integração com clangd via LSP (diagnósticos, completion com `Ctrl+Espaço` e ir para definição com `F12`). |
 | 02/12/2026 | M31 concluído: compilação de projeto com detecção de CMake/Cargo/Meson/Make/Ninja, compilação de arquivo único, atalhos `Ctrl+B`/`Ctrl+Shift+B` e configurações de build nomeadas por pasta. |
 | 02/12/2026 | M30 concluído: depuração via DAP com `gdb`/`lldb`, breakpoints (`F9`), execução passo a passo (`F5`/`F10`/`F11`), pilha de chamadas e inspeção de variáveis. |
+| 02/12/2026 | Repositório publicado no GitHub em `git@github.com:usergabrielXXX/rustide.git`; branch `main` com tracking em `origin`. |
 
 ---
 
 ## 11. Decisões registradas
 
 - **Manter Rust + egui** em vez de migrar para C++20 + Qt. A migração foi considerada, mas o projeto é pessoal e o MVP atual já cobre o essencial; o custo de reescrita não se justifica neste momento.
-- **Não publicar no GitHub.** O versionamento é estritamente local; nenhum remote foi configurado.
+- **Publicação no GitHub habilitada em 02/12/2026.** O remote `origin` aponta para `git@github.com:usergabrielXXX/rustide.git`; a branch `main` está sincronizada. A decisão anterior de manter tudo apenas local foi revista a pedido do autor.
 - **Git local inicializado em 02/12/2026**, branch `main`, com identidade local `Gabriel <gabriel@localhost>` (ajustável).
 - **`target/` não faz parte do projeto:** é descartável e regenerável.
