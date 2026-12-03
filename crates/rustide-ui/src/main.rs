@@ -6,6 +6,7 @@ mod highlight;
 mod lsp;
 mod persist;
 mod process;
+mod terminal;
 
 fn main() -> eframe::Result<()> {
     let options = eframe::NativeOptions {

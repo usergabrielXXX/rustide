@@ -36,7 +36,7 @@ Construir uma IDE leve para projetos C/C++ (e, se fizer sentido, outras linguage
 | Build | Cargo workspace |
 | Licença | GPL-3.0-or-later |
 | SO de desenvolvimento | Linux Mint 22.3 (base Ubuntu 24.04), x86_64 |
-| Dependências diretas | 3 (`eframe`, `rfd`, `libc`) |
+| Dependências diretas | 5 (`eframe`, `rfd`, `libc`, `serde_json`, `url`) |
 
 O projeto é um workspace com um único crate: `crates/rustide-ui`.
 
@@ -48,15 +48,15 @@ O projeto é um workspace com um único crate: `crates/rustide-ui`.
 |---|---|
 | Compilação (`cargo check`) | ✅ OK |
 | Clippy | ✅ sem avisos |
-| Testes | ✅ 40 testes (37 unitários + 3 de integração ignorados por padrão: 2 com clangd e 1 com gdb) |
+| Testes | ✅ 48 testes (44 unitários + 4 de integração ignorados por padrão: 2 com clangd, 1 com gdb e 1 com PTY) |
 | Formatação (`cargo fmt --check`) | ✅ OK (sem diferenças) |
 | Versionamento | ✅ git na branch `main`, com remote `origin` no GitHub |
 | Binário debug | ✅ atualizado em 02/12/2026 |
 | Tamanho de `target/` | 4,0 GB (cache de build, regenerável) |
-| Código-fonte | 6879 linhas em 9 módulos Rust (`app`, `dap`, `editor`, `fs`, `highlight`, `lsp`, `persist`, `process`, `main`) |
+| Código-fonte | 8038 linhas em 10 módulos Rust (`app`, `dap`, `editor`, `fs`, `highlight`, `lsp`, `persist`, `process`, `terminal`, `main`) |
 | Documentação | este README + `PROGRESSO.md` |
 
-> O binário `target/debug/rustide-ui` foi recompilado em 02/12/2026 22:27 e reflete o fonte atual.
+> O binário `target/debug/rustide-ui` foi recompilado em 02/12/2026 22:51 e reflete o fonte atual.
 
 ---
 
@@ -84,17 +84,18 @@ rustide/
             ├── highlight.rs   # destaque de sintaxe
             ├── lsp.rs         # cliente clangd (JSON-RPC sobre stdio)
             ├── persist.rs     # estado entre execuções
-            └── process.rs     # execução assíncrona de comandos
+            ├── process.rs     # execução assíncrona de comandos
+            └── terminal.rs    # terminal integrado (PTY + parser ANSI mínimo)
 ```
 
 ### 4.2 Janela e layout
 
 - Janela nativa de 1280×720 com `eframe::run_native`.
 - Layout em painéis:
-  - menu superior (`Arquivo`, `Buscar`, `Compilar`, `Depurar`, `LSP`, `Preferências`, `Ajuda`);
+  - menu superior (`Arquivo`, `Buscar`, `Compilar`, `Executar`, `Depurar`, `LSP`, `Preferências`, `Ajuda`);
   - árvore de arquivos à esquerda (260 px, redimensionável);
   - editor central;
-  - painel de saída inferior (180 px, redimensionável);
+  - painel inferior com abas `Saída` e `Terminal` (220 px, redimensionável);
   - barra de status no rodapé (linha/coluna, seleção, encoding e fim de linha).
 - Tema e widgets padrão do egui.
 
@@ -130,6 +131,7 @@ rustide/
   `cargo build`, `./main`, `cmake --build build`.
 - Botão `Executar` ou tecla Enter.
 - Executa via `bash -lc <comando>` no diretório da pasta aberta.
+- O botão `No terminal` (e o menu `Executar`) envia o comando atual para o terminal integrado, onde ele fica interativo.
 - O comando roda em **thread separada**: a interface continua responsiva durante builds longos.
 - stdout e stderr são lidos por threads próprias e transmitidos à UI por canal, aparecendo **em tempo real**.
 - O botão `Executar` fica desabilitado enquanto há um comando em execução.
@@ -154,6 +156,7 @@ rustide/
 - Menu `Preferências` com tema (`Sistema`, `Escuro`, `Claro`) e tamanho da fonte (9–32).
 - As preferências são aplicadas imediatamente e restauradas ao iniciar.
 - O tamanho de fonte afeta editor, saída e demais textos da interface.
+- **Zoom por teclado:** `Ctrl++` aumenta e `Ctrl+-` diminui a fonte; os mesmos controles aparecem no menu `Preferências`. O zoom continua funcionando com o terminal focado.
 
 ### 4.9 Integração LSP com clangd
 
@@ -200,12 +203,24 @@ Para habilitar, instale o clangd (por exemplo, `sudo apt install clangd`). Sem e
 
 Para habilitar, instale o GDB 14+ (`sudo apt install gdb`) ou o `lldb-dap`. Sem depurador, os demais recursos continuam funcionando.
 
+### 4.12 Terminal integrado
+
+- Aba `Terminal` no painel inferior, ao lado de `Saída`; menu `Executar → Abrir terminal`.
+- O shell é o `$SHELL` do usuário (ou `/bin/bash`), executado em um **pseudo-terminal (PTY)** nativo via `libc::openpty`, com sessão e terminal controlador próprios.
+- Entrada e saída são interativas: `Enter`, `Backspace`, `Tab`, setas, `Home`/`End`, `Delete`, `PageUp`/`PageDown`, `Ctrl+C`/`Ctrl+D`/`Ctrl+L` e demais combinações `Ctrl+letra` são enviadas ao shell.
+- `Ctrl+V`/colar do sistema envia o texto para o terminal; o tamanho do PTY acompanha o painel (colunas/linhas) e o shell recebe `SIGWINCH`.
+- O parser ANSI mínimo interpreta quebras de linha, retorno de carro, tabulação, cursor, limpeza de tela/linha e descarta sequências de cor.
+- **Executar programa no terminal:** `Ctrl+F5` executa o último programa (ou abre o diálogo de programa/argumentos) dentro do terminal, com `cd` para a pasta do projeto e mensagem de código de saída. O menu `Executar` também permite escolher programa/argumentos ou rodar o comando atual.
+- Botões `Novo`, `Limpar`, `Encerrar` e `Reabrir`; a barra mostra shell, pasta atual e estado.
+- Ao fechar a IDE ou trocar de pasta, o terminal é encerrado com `SIGHUP` no grupo de processos.
+- Quando o terminal está focado, os demais atalhos globais da IDE são ignorados (exceto `Ctrl++`/`Ctrl+-`), para não interferir no shell.
+
 ---
 
 ## 5. Pontos fortes
 
 1. **MVP realmente funcional:** abre pasta, edita, salva e executa comandos.
-2. **Código modularizado:** aplicação separada em `app`, `dap`, `editor`, `fs`, `highlight`, `lsp`, `persist` e `process`, facilitando manutenção e testes.
+2. **Código modularizado:** aplicação separada em `app`, `dap`, `editor`, `fs`, `highlight`, `lsp`, `persist`, `process` e `terminal`, facilitando manutenção e testes.
 3. **Stack moderna:** Rust edition 2024, `eframe`/`egui` 0.37.
 4. **Segurança de memória do Rust:** sem gerenciamento manual de memória; há apenas um `unsafe` pontual e isolado para enviar sinal ao grupo de processos.
 5. **Poucas dependências diretas:** `eframe`, `rfd`, `libc`, `serde_json` e `url`.
@@ -215,8 +230,9 @@ Para habilitar, instale o GDB 14+ (`sudo apt install gdb`) ou o `lldb-dap`. Sem 
 9. **Execução e build flexíveis:** como usa o shell, aceita Cargo, CMake, Make, scripts etc.; além disso, detecta o sistema de build e oferece compilação de projeto/arquivo com um clique.
 10. **Base boa para evoluir:** a estrutura atual permite adicionar árvore recursiva, abas, LSP, DAP e terminal sem reescrever tudo.
 11. **Depuração nativa via DAP:** breakpoints, step, pilha e variáveis funcionam com o `gdb` do sistema, sem embutir um depurador.
-12. **GitHub como remote:** histórico versionado localmente e publicado em `git@github.com:usergabrielXXX/rustide.git`.
-13. **Versionamento e formatação:** branch `main` sincronizada com `origin`, e código formatado com rustfmt.
+12. **Terminal integrado de verdade:** PTY nativo com shell interativo, sem dependências novas, além de execução de programas e comandos no próprio terminal.
+13. **GitHub como remote:** histórico versionado localmente e publicado em `git@github.com:usergabrielXXX/rustide.git`.
+14. **Versionamento e formatação:** branch `main` sincronizada com `origin`, e código formatado com rustfmt.
 
 ---
 
@@ -231,20 +247,20 @@ Para habilitar, instale o GDB 14+ (`sudo apt install gdb`) ou o `lldb-dap`. Sem 
 - Busca no projeto é textual simples (sem regex/replace em lote).
 - Sem “Novo projeto”. (Operações básicas de arquivo já existem: novo, salvar como, renomear, excluir.)
 - Modelo de projeto/workspace parcial: há detecção de sistema de build e configurações de build salvas, mas ainda sem targets, perfis ou “Novo projeto”.
-- Sem terminal integrado.
+- Terminal integrado cobre shell interativo e ANSI básico, mas ainda não interpreta cores, mouse ou aplicações de tela cheia (`vim`/`htop` podem renderizar de forma limitada).
 - Sem plugins/extensões.
 - Barra de status mostra linha/coluna, seleção, encoding e fim de linha, mas ainda não permite alternar o fim de linha ou o encoding.
 
 ### 6.2 UX e edição
 
-- Atalhos implementados: `Ctrl+O` (abrir pasta), `Ctrl+S` (salvar), `Ctrl+W` (fechar aba), `Ctrl+F` (buscar), `Ctrl+Shift+F` (buscar no projeto), `Ctrl+Enter` (executar comando), `Ctrl+B` (compilar projeto), `Ctrl+Shift+B` (compilar arquivo atual), `Ctrl+Espaço` (completion via clangd), `F12` (ir para definição), `F5` (iniciar/continuar depuração), `Shift+F5` (parar), `F9` (alternar breakpoint), `F10` (próximo) e `F11`/`Shift+F11` (entrar/sair).
+- Atalhos implementados: `Ctrl+O` (abrir pasta), `Ctrl+S` (salvar), `Ctrl+W` (fechar aba), `Ctrl+F` (buscar), `Ctrl+Shift+F` (buscar no projeto), `Ctrl+Enter` (executar comando), `Ctrl+B` (compilar projeto), `Ctrl+Shift+B` (compilar arquivo atual), `Ctrl+F5` (executar programa no terminal), `Ctrl++`/`Ctrl+-` (zoom), `Ctrl+Espaço` (completion via clangd), `F12` (ir para definição), `F5` (iniciar/continuar depuração), `Shift+F5` (parar), `F9` (alternar breakpoint), `F10` (próximo) e `F11`/`Shift+F11` (entrar/sair).
 - Preferências cobrem tema e tamanho de fonte; ainda não há escolha de família de fonte, espaçamento ou layout.
 - Editor do egui ainda é limitado para uso intenso: seleção, IME, acessibilidade e arquivos grandes não têm o mesmo nível de maturidade de editores dedicados.
 
 ### 6.3 Execução de comandos
 
-- Não há **timeout automático**; o encerramento depende do usuário clicar em `Parar`.
-- Usa `bash -lc`, que carrega o perfil de login do shell; o ambiente pode variar.
+- Não há **timeout automático**; o encerramento depende do usuário clicar em `Parar` ou `Ctrl+C` no terminal.
+- O painel `Saída` usa `bash -lc`, que carrega o perfil de login do shell; o terminal integrado usa `$SHELL` em um PTY. O ambiente pode variar entre os dois.
 - Histórico de comandos é global (últimos 50); configurações de build salvas existem, mas ainda não há targets/perfis nem detecção de múltiplos build systems na mesma pasta.
 
 ### 6.4 Robustez e tratamento de erros
@@ -257,7 +273,7 @@ Para habilitar, instale o GDB 14+ (`sudo apt install gdb`) ou o `lldb-dap`. Sem 
 
 ### 6.5 Engenharia e processo
 
-- **Cobertura de testes ainda limitada:** 37 testes unitários + 3 de integração ignorados por padrão (2 com clangd e 1 com gdb); não há testes de UI automatizados.
+- **Cobertura de testes ainda limitada:** 44 testes unitários + 4 de integração ignorados por padrão (2 com clangd, 1 com gdb e 1 com PTY); não há testes de UI automatizados.
 - Hook de pre-commit local roda `fmt`, Clippy e testes antes de cada commit; ainda não há CI externo.
 - Histórico git ainda curto: primeiro commit em 02/12/2026; remote `origin` configurado no GitHub.
 - README e planilha de melhorias precisam ser mantidos sincronizados com o código.
@@ -322,6 +338,7 @@ Para habilitar, instale o GDB 14+ (`sudo apt install gdb`) ou o `lldb-dap`. Sem 
 - [x] Integração com `clangd` (LSP): diagnósticos, completion, go-to-definition.
 - [x] Integração DAP para debug via `gdb`/`lldb`.
 - [x] Modelo de projeto/workspace com configurações de build salvas.
+- [x] Terminal integrado com PTY, execução de programas e zoom por teclado.
 - [ ] Sistema de plugins.
 
 ---
@@ -385,6 +402,7 @@ git config core.hooksPath .githooks
 | 02/12/2026 | M29 concluído: integração com clangd via LSP (diagnósticos, completion com `Ctrl+Espaço` e ir para definição com `F12`). |
 | 02/12/2026 | M31 concluído: compilação de projeto com detecção de CMake/Cargo/Meson/Make/Ninja, compilação de arquivo único, atalhos `Ctrl+B`/`Ctrl+Shift+B` e configurações de build nomeadas por pasta. |
 | 02/12/2026 | M30 concluído: depuração via DAP com `gdb`/`lldb`, breakpoints (`F9`), execução passo a passo (`F5`/`F10`/`F11`), pilha de chamadas e inspeção de variáveis. |
+| 02/12/2026 | M32 concluído: terminal integrado com PTY, execução de programas (`Ctrl+F5`), parser ANSI mínimo e zoom por `Ctrl++`/`Ctrl+-`. |
 | 02/12/2026 | Repositório publicado no GitHub em `git@github.com:usergabrielXXX/rustide.git`; branch `main` com tracking em `origin`. |
 
 ---

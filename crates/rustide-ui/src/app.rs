@@ -14,9 +14,17 @@ use crate::persist::{
     PersistedState, Preferences, ThemeChoice,
 };
 use crate::process::{OutputKind, ProcessEvent, RunningProcess};
+use crate::terminal::Terminal;
 
 const MAX_OUTPUT_BYTES: usize = 512 * 1024;
 const MAX_OUTPUT_CHUNKS: usize = 4096;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum BottomTab {
+    #[default]
+    Output,
+    Terminal,
+}
 
 struct OutputChunk {
     kind: OutputKind,
@@ -61,8 +69,15 @@ struct BuildConfigDialog {
     folder: Option<PathBuf>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ProgramAction {
+    Debug,
+    Run,
+}
+
 #[derive(Clone)]
-struct DebugLaunchDialog {
+struct ProgramDialog {
+    action: ProgramAction,
     program: String,
     args: String,
 }
@@ -120,8 +135,13 @@ pub struct RustIdeApp {
     dap: DapClient,
     debug: DebugState,
     debug_breakpoints: BTreeMap<PathBuf, Vec<u32>>,
-    debug_dialog: Option<DebugLaunchDialog>,
+    program_dialog: Option<ProgramDialog>,
     last_debug: Option<LaunchConfig>,
+    last_run: Option<LaunchConfig>,
+    bottom_tab: BottomTab,
+    terminal: Option<Terminal>,
+    terminal_focused: bool,
+    terminal_focus_requested: bool,
 }
 
 impl Default for RustIdeApp {
@@ -176,8 +196,13 @@ impl RustIdeApp {
             dap: DapClient::default(),
             debug: DebugState::default(),
             debug_breakpoints: BTreeMap::new(),
-            debug_dialog: None,
+            program_dialog: None,
             last_debug: None,
+            last_run: None,
+            bottom_tab: BottomTab::Output,
+            terminal: None,
+            terminal_focused: false,
+            terminal_focus_requested: false,
         }
     }
 
@@ -276,6 +301,10 @@ impl RustIdeApp {
         self.debug = DebugState::default();
         self.debug_breakpoints.clear();
         self.last_debug = None;
+        self.terminal = None;
+        self.terminal_focused = false;
+        self.terminal_focus_requested = false;
+        self.bottom_tab = BottomTab::Output;
 
         self.clear_output();
         self.file_tree.clear();
@@ -1066,20 +1095,46 @@ impl RustIdeApp {
     }
 
     fn handle_shortcuts(&mut self, ctx: &egui::Context) {
-        let (ctrl_o, ctrl_s, ctrl_w, ctrl_enter, ctrl_f, ctrl_shift_f, ctrl_b, ctrl_shift_b) = ctx
-            .input(|i| {
-                let ctrl = i.modifiers.ctrl || i.modifiers.command;
-                (
-                    ctrl && i.key_pressed(egui::Key::O),
-                    ctrl && i.key_pressed(egui::Key::S),
-                    ctrl && i.key_pressed(egui::Key::W),
-                    ctrl && i.key_pressed(egui::Key::Enter),
-                    ctrl && !i.modifiers.shift && i.key_pressed(egui::Key::F),
-                    ctrl && i.modifiers.shift && i.key_pressed(egui::Key::F),
-                    ctrl && !i.modifiers.shift && i.key_pressed(egui::Key::B),
-                    ctrl && i.modifiers.shift && i.key_pressed(egui::Key::B),
-                )
-            });
+        let (
+            ctrl_o,
+            ctrl_s,
+            ctrl_w,
+            ctrl_enter,
+            ctrl_f,
+            ctrl_shift_f,
+            ctrl_b,
+            ctrl_shift_b,
+            ctrl_f5,
+            zoom_in,
+            zoom_out,
+        ) = ctx.input(|i| {
+            let ctrl = i.modifiers.ctrl || i.modifiers.command;
+            (
+                ctrl && i.key_pressed(egui::Key::O),
+                ctrl && i.key_pressed(egui::Key::S),
+                ctrl && i.key_pressed(egui::Key::W),
+                ctrl && i.key_pressed(egui::Key::Enter),
+                ctrl && !i.modifiers.shift && i.key_pressed(egui::Key::F),
+                ctrl && i.modifiers.shift && i.key_pressed(egui::Key::F),
+                ctrl && !i.modifiers.shift && i.key_pressed(egui::Key::B),
+                ctrl && i.modifiers.shift && i.key_pressed(egui::Key::B),
+                ctrl && i.key_pressed(egui::Key::F5),
+                ctrl && (i.key_pressed(egui::Key::Plus) || i.key_pressed(egui::Key::Equals)),
+                ctrl && i.key_pressed(egui::Key::Minus),
+            )
+        });
+        if zoom_in {
+            self.zoom_font(1);
+        }
+        if zoom_out {
+            self.zoom_font(-1);
+        }
+        // Com o terminal focado, o teclado pertence ao shell. O zoom continua
+        // funcionando acima; os demais atalhos globais são ignorados.
+        if self.terminal_focused {
+            return;
+        }
+
         // Consome os atalhos do LSP para não inserir espaço no editor.
         let ctrl_space = ctx.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, egui::Key::Space));
         let f12 = ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::F12));
@@ -1107,6 +1162,9 @@ impl RustIdeApp {
         }
         if ctrl_shift_b {
             self.compile_active_file();
+        }
+        if ctrl_f5 {
+            self.run_last_or_dialog();
         }
         if ctrl_f {
             self.find.open = true;
@@ -1573,7 +1631,7 @@ impl RustIdeApp {
         );
     }
 
-    fn guess_debug_program(&self) -> String {
+    fn guess_program(&self) -> String {
         let active = self.editor.active_path().map(Path::to_path_buf);
         let stem = active
             .as_ref()
@@ -1640,25 +1698,30 @@ impl RustIdeApp {
         path.is_file()
     }
 
-    fn open_debug_dialog(&mut self) {
-        if let Some(config) = &self.last_debug {
-            self.debug_dialog = Some(DebugLaunchDialog {
+    fn open_program_dialog(&mut self, action: ProgramAction) {
+        let previous = match action {
+            ProgramAction::Debug => self.last_debug.as_ref(),
+            ProgramAction::Run => self.last_run.as_ref(),
+        };
+        if let Some(config) = previous {
+            self.program_dialog = Some(ProgramDialog {
+                action,
                 program: config.program.display().to_string(),
                 args: config.args.join(" "),
             });
             return;
         }
-        self.debug_dialog = Some(DebugLaunchDialog {
-            program: self.guess_debug_program(),
+        self.program_dialog = Some(ProgramDialog {
+            action,
+            program: self.guess_program(),
             args: String::new(),
         });
     }
 
-    fn start_debug(&mut self, program: &str, args: &str) -> bool {
+    fn resolve_program(&self, program: &str) -> Result<PathBuf, String> {
         let program = program.trim();
         if program.is_empty() {
-            self.push_output(OutputKind::Error, "Informe o executável a depurar.\n");
-            return false;
+            return Err("Informe o executável.".to_string());
         }
 
         let mut path = PathBuf::from(program);
@@ -1671,15 +1734,22 @@ impl RustIdeApp {
         }
         let path = path.canonicalize().unwrap_or(path);
         if !path.is_file() {
-            self.push_output(
-                OutputKind::Error,
-                &format!(
-                    "Executável não encontrado: {}. Compile o projeto antes de depurar (Ctrl+B).\n",
-                    path.display()
-                ),
-            );
-            return false;
+            return Err(format!(
+                "Executável não encontrado: {}. Compile o projeto antes (Ctrl+B).",
+                path.display()
+            ));
         }
+        Ok(path)
+    }
+
+    fn start_debug(&mut self, program: &str, args: &str) -> bool {
+        let path = match self.resolve_program(program) {
+            Ok(path) => path,
+            Err(err) => {
+                self.push_output(OutputKind::Error, &format!("{err}\n"));
+                return false;
+            }
+        };
 
         let cwd = self
             .workspace_dir
@@ -1728,7 +1798,148 @@ impl RustIdeApp {
         if let Some(config) = self.last_debug.clone() {
             self.launch_debug(config);
         } else {
-            self.open_debug_dialog();
+            self.open_program_dialog(ProgramAction::Debug);
+        }
+    }
+
+    fn zoom_font(&mut self, delta: i16) {
+        let current = i32::from(self.preferences.font_size);
+        let next =
+            (current + i32::from(delta)).clamp(i32::from(MIN_FONT_SIZE), i32::from(MAX_FONT_SIZE));
+        let next = next as u16;
+        if next == self.preferences.font_size {
+            return;
+        }
+        self.preferences.font_size = next;
+        self.apply_prefs = true;
+        self.persist_state();
+    }
+
+    fn terminal_cwd(&self) -> PathBuf {
+        self.workspace_dir
+            .clone()
+            .or_else(|| {
+                self.editor
+                    .active_path()
+                    .and_then(|path| path.parent().map(Path::to_path_buf))
+            })
+            .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")))
+    }
+
+    fn ensure_terminal(&mut self) -> bool {
+        if self.terminal.as_ref().is_some_and(Terminal::is_running) {
+            self.bottom_tab = BottomTab::Terminal;
+            return true;
+        }
+
+        self.terminal = None;
+        match Terminal::spawn(self.terminal_cwd(), 100, 30) {
+            Ok(terminal) => {
+                self.terminal = Some(terminal);
+                self.bottom_tab = BottomTab::Terminal;
+                self.terminal_focus_requested = true;
+                self.push_output(OutputKind::Info, "Terminal aberto.\n");
+                true
+            }
+            Err(err) => {
+                self.bottom_tab = BottomTab::Output;
+                self.push_output(
+                    OutputKind::Error,
+                    &format!("Não foi possível abrir o terminal: {err}\n"),
+                );
+                false
+            }
+        }
+    }
+
+    fn write_terminal_bytes(&mut self, bytes: &[u8]) {
+        let Some(terminal) = self.terminal.as_mut() else {
+            return;
+        };
+        if let Err(err) = terminal.write_input(bytes) {
+            self.push_output(OutputKind::Error, &format!("Terminal: {err}\n"));
+        }
+    }
+
+    fn run_in_terminal(&mut self, command: &str, record: bool) {
+        let command = command.trim();
+        if command.is_empty() {
+            return;
+        }
+        if !self.ensure_terminal() {
+            return;
+        }
+        self.write_terminal_bytes(format!("{command}\r").as_bytes());
+        self.bottom_tab = BottomTab::Terminal;
+        self.terminal_focus_requested = true;
+        if record {
+            self.record_command(command);
+            self.persist_state();
+        }
+    }
+
+    fn run_current_command_in_terminal(&mut self) {
+        let command = self.command.clone();
+        self.run_in_terminal(&command, true);
+    }
+
+    fn run_config(&mut self, config: LaunchConfig) -> bool {
+        if !self.ensure_terminal() {
+            return false;
+        }
+
+        let mut parts = vec![Self::shell_quote(&config.program.to_string_lossy())];
+        for arg in &config.args {
+            parts.push(Self::shell_quote(arg));
+        }
+        let run = parts.join(" ");
+        let command = if config.cwd.is_dir() {
+            format!(
+                "cd {} && {run}; echo \"[programa encerrado: código $?]\"",
+                Self::shell_quote(&config.cwd.to_string_lossy())
+            )
+        } else {
+            format!("{run}; echo \"[programa encerrado: código $?]\"")
+        };
+
+        self.last_run = Some(config);
+        self.write_terminal_bytes(format!("{command}\r").as_bytes());
+        self.record_command(&command);
+        self.persist_state();
+        self.bottom_tab = BottomTab::Terminal;
+        self.terminal_focus_requested = true;
+        self.push_output(
+            OutputKind::Info,
+            &format!("Executando no terminal: {command}\n"),
+        );
+        true
+    }
+
+    fn run_program(&mut self, program: &str, args: &str) -> bool {
+        let path = match self.resolve_program(program) {
+            Ok(path) => path,
+            Err(err) => {
+                self.push_output(OutputKind::Error, &format!("{err}\n"));
+                return false;
+            }
+        };
+        let cwd = self
+            .workspace_dir
+            .clone()
+            .or_else(|| path.parent().map(Path::to_path_buf))
+            .unwrap_or_else(|| PathBuf::from("."));
+        self.run_config(LaunchConfig {
+            program: path,
+            args: dap::split_arguments(args),
+            cwd,
+        })
+    }
+
+    fn run_last_or_dialog(&mut self) {
+        if let Some(config) = self.last_run.clone() {
+            self.run_config(config);
+        } else {
+            self.open_program_dialog(ProgramAction::Run);
         }
     }
 
@@ -2119,7 +2330,7 @@ impl RustIdeApp {
 
         self.debug.open = open;
         if start {
-            self.open_debug_dialog();
+            self.open_program_dialog(ProgramAction::Debug);
         }
         if resume {
             self.dap.continue_execution();
@@ -2193,19 +2404,23 @@ impl RustIdeApp {
             });
     }
 
-    fn show_debug_launch_modal(&mut self, ctx: &egui::Context) {
-        let Some(dialog) = self.debug_dialog.clone() else {
+    fn show_program_modal(&mut self, ctx: &egui::Context) {
+        let Some(dialog) = self.program_dialog.clone() else {
             return;
         };
+        let action = dialog.action;
 
         let mut program = dialog.program.clone();
         let mut args = dialog.args.clone();
         let mut start = false;
         let mut cancel = false;
 
-        egui::Modal::new(egui::Id::unique("debug_launch_modal")).show(ctx, |ui| {
+        egui::Modal::new(egui::Id::unique("program_modal")).show(ctx, |ui| {
             ui.set_width(560.0);
-            ui.heading("Iniciar depuração");
+            ui.heading(match action {
+                ProgramAction::Debug => "Iniciar depuração",
+                ProgramAction::Run => "Executar no terminal",
+            });
             ui.add_space(8.0);
             ui.label("Executável:");
             ui.add(
@@ -2214,7 +2429,7 @@ impl RustIdeApp {
                     .hint_text("ex: build/meu_programa"),
             );
             if ui.button("Usar executável compilado").clicked() {
-                program = self.guess_debug_program();
+                program = self.guess_program();
             }
             ui.label("Argumentos:");
             ui.add(
@@ -2223,10 +2438,23 @@ impl RustIdeApp {
                     .hint_text("ex: 10 20 --verbose"),
             );
             ui.add_space(6.0);
-            ui.label("Dica: compile o projeto antes (Ctrl+B) e adicione breakpoints com F9.");
+            ui.label(match action {
+                ProgramAction::Debug => {
+                    "Dica: compile o projeto antes (Ctrl+B) e adicione breakpoints com F9."
+                }
+                ProgramAction::Run => {
+                    "O programa será executado no terminal integrado; compile antes (Ctrl+B)."
+                }
+            });
             ui.add_space(12.0);
             ui.horizontal(|ui| {
-                if ui.button("Iniciar").clicked() {
+                if ui
+                    .button(match action {
+                        ProgramAction::Debug => "Depurar",
+                        ProgramAction::Run => "Executar",
+                    })
+                    .clicked()
+                {
                     start = true;
                 }
                 if ui.button("Cancelar").clicked() {
@@ -2235,17 +2463,21 @@ impl RustIdeApp {
             });
         });
 
-        if let Some(current) = self.debug_dialog.as_mut() {
+        if let Some(current) = self.program_dialog.as_mut() {
             current.program = program.clone();
             current.args = args.clone();
         }
 
         if start {
-            if self.start_debug(&program, &args) {
-                self.debug_dialog = None;
+            let started = match action {
+                ProgramAction::Debug => self.start_debug(&program, &args),
+                ProgramAction::Run => self.run_program(&program, &args),
+            };
+            if started {
+                self.program_dialog = None;
             }
         } else if cancel {
-            self.debug_dialog = None;
+            self.program_dialog = None;
         }
     }
 
@@ -2701,9 +2933,310 @@ impl RustIdeApp {
         }
     }
 
+    fn terminal_focus_id() -> egui::Id {
+        egui::Id::unique("rustide_terminal_screen")
+    }
+
     fn clear_output(&mut self) {
         self.output.clear();
         self.output_bytes = 0;
+    }
+
+    fn output_tab_ui(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            if ui.button("Limpar").clicked() {
+                self.clear_output();
+            }
+            let running = self.process.is_some();
+            if ui
+                .add_enabled(!running, egui::Button::new("Compilar projeto"))
+                .clicked()
+            {
+                self.compile_project();
+            }
+            if ui
+                .add_enabled(!running, egui::Button::new("Compilar arquivo"))
+                .clicked()
+            {
+                self.compile_active_file();
+            }
+            if !self.command_history.is_empty() {
+                let history = self.command_history.clone();
+                egui::ComboBox::from_id_salt("command_history")
+                    .selected_text("Histórico")
+                    .width(220.0)
+                    .show_ui(ui, |ui| {
+                        for item in &history {
+                            if ui.selectable_label(false, item).clicked() {
+                                self.command = item.clone();
+                            }
+                        }
+                    });
+            }
+        });
+        ui.horizontal(|ui| {
+            ui.label("Comando:");
+            let run = ui
+                .add(
+                    egui::TextEdit::singleline(&mut self.command)
+                        .desired_width(f32::INFINITY)
+                        .hint_text("ex: cargo build, ./main, cmake --build build"),
+                )
+                .lost_focus()
+                && ui.input(|i| i.key_pressed(egui::Key::Enter));
+
+            let running = self.process.is_some();
+            if ui
+                .add_enabled(!running, egui::Button::new("Executar"))
+                .clicked()
+                || (run && !running)
+            {
+                self.run_command();
+            }
+            if ui
+                .add_enabled(
+                    !self.command.trim().is_empty(),
+                    egui::Button::new("No terminal"),
+                )
+                .clicked()
+            {
+                self.run_current_command_in_terminal();
+            }
+            if let Some(process) = &self.process {
+                let stopping = process.is_stopping();
+                if ui
+                    .add_enabled(!stopping, egui::Button::new("Parar"))
+                    .clicked()
+                {
+                    process.stop();
+                }
+                ui.spinner();
+                ui.label(if stopping {
+                    "Parando..."
+                } else {
+                    "Executando..."
+                });
+            }
+        });
+
+        let job = self.output_job(ui);
+        egui::ScrollArea::both()
+            .stick_to_bottom(true)
+            .show(ui, |ui| {
+                ui.add(egui::Label::new(job).selectable(true).extend());
+            });
+    }
+
+    fn terminal_ui(&mut self, ui: &mut egui::Ui) {
+        let Some(terminal) = self.terminal.as_mut() else {
+            ui.horizontal(|ui| {
+                ui.label("Nenhum terminal aberto.");
+                if ui.button("Abrir terminal").clicked() {
+                    self.ensure_terminal();
+                }
+            });
+            return;
+        };
+
+        let running = terminal.is_running();
+        let shell = terminal.shell().to_string();
+        let cwd = terminal.cwd().display().to_string();
+        let mut reopen = false;
+        let mut close = false;
+
+        ui.horizontal(|ui| {
+            if ui.button("Novo").clicked() {
+                reopen = true;
+            }
+            if ui.button("Limpar").clicked() {
+                terminal.clear();
+            }
+            if ui
+                .add_enabled(running, egui::Button::new("Encerrar"))
+                .clicked()
+            {
+                close = true;
+            }
+            ui.separator();
+            ui.label(format!("{shell} — {cwd}"));
+            ui.separator();
+            if running {
+                ui.label("em execução");
+            } else {
+                ui.colored_label(ui.visuals().error_fg_color, "encerrado");
+                if ui.button("Reabrir").clicked() {
+                    reopen = true;
+                }
+            }
+        });
+        ui.separator();
+
+        let focus_id = Self::terminal_focus_id();
+        if self.terminal_focus_requested {
+            ui.ctx().memory_mut(|m| m.request_focus(focus_id));
+            self.terminal_focus_requested = false;
+        }
+
+        let rect = ui.available_rect_before_wrap();
+        let response = ui.interact(rect, focus_id, egui::Sense::click());
+        if response.clicked() {
+            ui.ctx().memory_mut(|m| m.request_focus(focus_id));
+        }
+        let click_outside = ui.input(|i| {
+            i.pointer.any_click()
+                && i.pointer
+                    .interact_pos()
+                    .is_some_and(|pos| !rect.contains(pos))
+        });
+        if click_outside {
+            ui.ctx().memory_mut(|m| m.surrender_focus(focus_id));
+        }
+        let focused = ui.ctx().memory(|m| m.has_focus(focus_id));
+
+        let mut input = Vec::new();
+        if focused {
+            let modifiers = ui.input(|i| i.modifiers);
+            ui.input_mut(|i| {
+                i.events.retain(|event| match event {
+                    egui::Event::Text(text) => {
+                        if !(modifiers.ctrl || modifiers.command) || modifiers.alt {
+                            input.extend_from_slice(text.as_bytes());
+                        }
+                        false
+                    }
+                    egui::Event::Paste(text) => {
+                        input.extend_from_slice(text.as_bytes());
+                        false
+                    }
+                    egui::Event::Key {
+                        key,
+                        pressed: true,
+                        modifiers,
+                        ..
+                    } => {
+                        if let Some(bytes) = Self::terminal_key(*key, *modifiers) {
+                            input.extend_from_slice(&bytes);
+                        }
+                        false
+                    }
+                    egui::Event::Key { .. } => false,
+                    _ => true,
+                });
+            });
+        }
+
+        let font_id = egui::TextStyle::Monospace.resolve(ui.style());
+        let char_width = ui
+            .ctx()
+            .fonts_mut(|f| f.glyph_width(&font_id, 'M'))
+            .max(1.0);
+        let row_height = ui.ctx().fonts_mut(|f| f.row_height(&font_id)).max(1.0);
+        let cols = (rect.width() / char_width).floor().clamp(20.0, 500.0) as u16;
+        let rows = (rect.height() / row_height).floor().clamp(5.0, 200.0) as u16;
+        terminal.resize(cols, rows);
+
+        let text = terminal.display_text(2000);
+        let color = ui.visuals().text_color();
+        ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
+            egui::ScrollArea::both()
+                .auto_shrink([false, false])
+                .stick_to_bottom(true)
+                .show(ui, |ui| {
+                    ui.add(
+                        egui::Label::new(egui::RichText::new(text).monospace().color(color))
+                            .selectable(false)
+                            .wrap_mode(egui::TextWrapMode::Extend),
+                    );
+                });
+        });
+
+        let error = if input.is_empty() {
+            None
+        } else {
+            terminal.write_input(&input).err()
+        };
+
+        if close {
+            self.terminal = None;
+            self.terminal_focused = false;
+            self.terminal_focus_requested = false;
+            self.bottom_tab = BottomTab::Output;
+        } else if reopen {
+            self.terminal = None;
+            self.ensure_terminal();
+        }
+        if let Some(err) = error {
+            self.push_output(OutputKind::Error, &format!("Terminal: {err}\n"));
+        }
+    }
+
+    fn terminal_key(key: egui::Key, modifiers: egui::Modifiers) -> Option<Vec<u8>> {
+        use egui::Key;
+        if modifiers.ctrl || modifiers.command {
+            let control = match key {
+                Key::A => 0x01,
+                Key::B => 0x02,
+                Key::C => 0x03,
+                Key::D => 0x04,
+                Key::E => 0x05,
+                Key::F => 0x06,
+                Key::G => 0x07,
+                Key::H => 0x08,
+                Key::I => 0x09,
+                Key::J => 0x0a,
+                Key::K => 0x0b,
+                Key::L => 0x0c,
+                Key::M => 0x0d,
+                Key::N => 0x0e,
+                Key::O => 0x0f,
+                Key::P => 0x10,
+                Key::Q => 0x11,
+                Key::R => 0x12,
+                Key::S => 0x13,
+                Key::T => 0x14,
+                Key::U => 0x15,
+                Key::V => 0x16,
+                Key::W => 0x17,
+                Key::X => 0x18,
+                Key::Y => 0x19,
+                Key::Z => 0x1a,
+                Key::Space => 0x00,
+                _ => return None,
+            };
+            return Some(vec![control]);
+        }
+
+        let bytes: &[u8] = match key {
+            Key::Enter => b"\r",
+            Key::Backspace => b"\x7f",
+            Key::Tab if modifiers.shift => b"\x1b[Z",
+            Key::Tab => b"\t",
+            Key::Escape => b"\x1b",
+            Key::ArrowUp => b"\x1b[A",
+            Key::ArrowDown => b"\x1b[B",
+            Key::ArrowRight => b"\x1b[C",
+            Key::ArrowLeft => b"\x1b[D",
+            Key::Home => b"\x1b[H",
+            Key::End => b"\x1b[F",
+            Key::Insert => b"\x1b[2~",
+            Key::Delete => b"\x1b[3~",
+            Key::PageUp => b"\x1b[5~",
+            Key::PageDown => b"\x1b[6~",
+            Key::F1 => b"\x1bOP",
+            Key::F2 => b"\x1bOQ",
+            Key::F3 => b"\x1bOR",
+            Key::F4 => b"\x1bOS",
+            Key::F5 => b"\x1b[15~",
+            Key::F6 => b"\x1b[17~",
+            Key::F7 => b"\x1b[18~",
+            Key::F8 => b"\x1b[19~",
+            Key::F9 => b"\x1b[20~",
+            Key::F10 => b"\x1b[21~",
+            Key::F11 => b"\x1b[23~",
+            Key::F12 => b"\x1b[24~",
+            _ => return None,
+        };
+        Some(bytes.to_vec())
     }
 
     fn output_job(&self, ui: &egui::Ui) -> egui::text::LayoutJob {
@@ -2733,6 +3266,9 @@ impl RustIdeApp {
 
 impl eframe::App for RustIdeApp {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.terminal_focused = self.bottom_tab == BottomTab::Terminal
+            && self.terminal.as_ref().is_some_and(Terminal::is_running)
+            && ctx.memory(|m| m.has_focus(Self::terminal_focus_id()));
         if self.apply_prefs {
             self.apply_preferences(ctx);
         }
@@ -2749,6 +3285,15 @@ impl eframe::App for RustIdeApp {
         self.poll_dap();
         if self.dap.is_running() {
             ctx.request_repaint_after(Duration::from_millis(100));
+        }
+
+        if let Some(terminal) = self.terminal.as_mut() {
+            if terminal.poll() {
+                ctx.request_repaint();
+            }
+            if terminal.is_running() {
+                ctx.request_repaint_after(Duration::from_millis(30));
+            }
         }
 
         if self.close_confirmed {
@@ -2863,6 +3408,53 @@ impl eframe::App for RustIdeApp {
                     }
                 });
 
+                ui.menu_button("Executar", |ui| {
+                    if ui
+                        .button("Executar programa no terminal (Ctrl+F5)")
+                        .clicked()
+                    {
+                        self.run_last_or_dialog();
+                        ui.close();
+                    }
+                    if ui.button("Escolher programa/argumentos...").clicked() {
+                        self.open_program_dialog(ProgramAction::Run);
+                        ui.close();
+                    }
+                    if ui
+                        .add_enabled(
+                            !self.command.trim().is_empty(),
+                            egui::Button::new("Executar comando atual no terminal"),
+                        )
+                        .clicked()
+                    {
+                        self.run_current_command_in_terminal();
+                        ui.close();
+                    }
+                    ui.separator();
+                    if ui.button("Abrir terminal").clicked() {
+                        self.ensure_terminal();
+                        ui.close();
+                    }
+                    if ui.button("Limpar terminal").clicked() {
+                        if let Some(terminal) = self.terminal.as_mut() {
+                            terminal.clear();
+                        }
+                        ui.close();
+                    }
+                    if ui
+                        .add_enabled(
+                            self.terminal.is_some(),
+                            egui::Button::new("Encerrar terminal"),
+                        )
+                        .clicked()
+                    {
+                        self.terminal = None;
+                        self.terminal_focused = false;
+                        self.bottom_tab = BottomTab::Output;
+                        ui.close();
+                    }
+                });
+
                 ui.menu_button("Depurar", |ui| {
                     let paused = self.dap.is_paused();
                     let running = self.dap.is_running();
@@ -2905,7 +3497,7 @@ impl eframe::App for RustIdeApp {
                     }
                     ui.separator();
                     if ui.button("Iniciar com programa/argumentos...").clicked() {
-                        self.open_debug_dialog();
+                        self.open_program_dialog(ProgramAction::Debug);
                         ui.close();
                     }
                     if ui.button("Alternar breakpoint (F9)").clicked() {
@@ -2952,7 +3544,16 @@ impl eframe::App for RustIdeApp {
                     ui.radio_value(&mut self.preferences.theme, ThemeChoice::Dark, "Escuro");
                     ui.radio_value(&mut self.preferences.theme, ThemeChoice::Light, "Claro");
                     ui.separator();
-                    ui.label("Tamanho da fonte:");
+                    ui.label("Zoom: Ctrl++ para aumentar, Ctrl+- para diminuir");
+                    ui.horizontal(|ui| {
+                        if ui.button("−").clicked() {
+                            self.zoom_font(-1);
+                        }
+                        ui.label(format!("{}", self.preferences.font_size));
+                        if ui.button("+").clicked() {
+                            self.zoom_font(1);
+                        }
+                    });
                     ui.add(
                         egui::Slider::new(
                             &mut self.preferences.font_size,
@@ -2978,82 +3579,32 @@ impl eframe::App for RustIdeApp {
 
         egui::Panel::bottom("output_panel")
             .resizable(true)
-            .default_size(180.0)
+            .default_size(220.0)
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    ui.heading("Saída");
-                    if ui.button("Limpar").clicked() {
-                        self.clear_output();
+                    let output = self.bottom_tab == BottomTab::Output;
+                    if ui.selectable_label(output, "Saída").clicked() {
+                        self.bottom_tab = BottomTab::Output;
+                        ui.ctx()
+                            .memory_mut(|m| m.surrender_focus(Self::terminal_focus_id()));
                     }
-                    let running = self.process.is_some();
-                    if ui
-                        .add_enabled(!running, egui::Button::new("Compilar projeto"))
-                        .clicked()
-                    {
-                        self.compile_project();
+                    let terminal = self.bottom_tab == BottomTab::Terminal;
+                    if ui.selectable_label(terminal, "Terminal").clicked() && !terminal {
+                        self.ensure_terminal();
                     }
-                    if ui
-                        .add_enabled(!running, egui::Button::new("Compilar arquivo"))
-                        .clicked()
-                    {
-                        self.compile_active_file();
-                    }
-                    if !self.command_history.is_empty() {
-                        let history = self.command_history.clone();
-                        egui::ComboBox::from_id_salt("command_history")
-                            .selected_text("Histórico")
-                            .width(220.0)
-                            .show_ui(ui, |ui| {
-                                for item in &history {
-                                    if ui.selectable_label(false, item).clicked() {
-                                        self.command = item.clone();
-                                    }
-                                }
-                            });
-                    }
-                });
-                ui.horizontal(|ui| {
-                    ui.label("Comando:");
-                    let run = ui
-                        .add(
-                            egui::TextEdit::singleline(&mut self.command)
-                                .desired_width(f32::INFINITY)
-                                .hint_text("ex: cargo build, ./main, cmake --build build"),
+                    ui.separator();
+                    ui.label(
+                        egui::RichText::new(
+                            "Ctrl++ / Ctrl+- ajustam a fonte; Ctrl+F5 executa no terminal",
                         )
-                        .lost_focus()
-                        && ui.input(|i| i.key_pressed(egui::Key::Enter));
-
-                    let running = self.process.is_some();
-                    if ui
-                        .add_enabled(!running, egui::Button::new("Executar"))
-                        .clicked()
-                        || (run && !running)
-                    {
-                        self.run_command();
-                    }
-                    if let Some(process) = &self.process {
-                        let stopping = process.is_stopping();
-                        if ui
-                            .add_enabled(!stopping, egui::Button::new("Parar"))
-                            .clicked()
-                        {
-                            process.stop();
-                        }
-                        ui.spinner();
-                        ui.label(if stopping {
-                            "Parando..."
-                        } else {
-                            "Executando..."
-                        });
-                    }
+                        .weak(),
+                    );
                 });
-
-                let job = self.output_job(ui);
-                egui::ScrollArea::both()
-                    .stick_to_bottom(true)
-                    .show(ui, |ui| {
-                        ui.add(egui::Label::new(job).selectable(true).extend());
-                    });
+                ui.separator();
+                match self.bottom_tab {
+                    BottomTab::Output => self.output_tab_ui(ui),
+                    BottomTab::Terminal => self.terminal_ui(ui),
+                }
             });
 
         egui::Panel::left("file_tree")
@@ -3286,7 +3837,7 @@ impl eframe::App for RustIdeApp {
         self.show_diagnostics_window(ui.ctx());
         self.show_project_search_window(ui.ctx());
         self.show_debug_window(ui.ctx());
-        self.show_debug_launch_modal(ui.ctx());
+        self.show_program_modal(ui.ctx());
         self.show_build_config_modal(ui.ctx());
         self.show_file_dialog_modal(ui.ctx());
         self.show_pending_action_modal(ui.ctx());
@@ -3296,6 +3847,32 @@ impl eframe::App for RustIdeApp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn terminal_key_maps_common_sequences() {
+        use egui::{Key, Modifiers};
+        assert_eq!(
+            RustIdeApp::terminal_key(Key::Enter, Modifiers::NONE),
+            Some(b"\r".to_vec())
+        );
+        assert_eq!(
+            RustIdeApp::terminal_key(Key::ArrowUp, Modifiers::NONE),
+            Some(b"\x1b[A".to_vec())
+        );
+        assert_eq!(
+            RustIdeApp::terminal_key(Key::Tab, Modifiers::SHIFT),
+            Some(b"\x1b[Z".to_vec())
+        );
+        assert_eq!(
+            RustIdeApp::terminal_key(Key::C, Modifiers::CTRL),
+            Some(vec![0x03])
+        );
+        assert_eq!(
+            RustIdeApp::terminal_key(Key::F5, Modifiers::NONE),
+            Some(b"\x1b[15~".to_vec())
+        );
+        assert_eq!(RustIdeApp::terminal_key(Key::Plus, Modifiers::CTRL), None);
+    }
 
     #[test]
     fn limits_output_growth() {

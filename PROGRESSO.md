@@ -1,9 +1,9 @@
 # Progresso — RustIDE
 
 > Arquivo de acompanhamento do desenvolvimento. Atualizado ao final de cada etapa concluída.
-> **Última atualização:** 2026-12-02 22:26
-> **Fase atual:** P3 em andamento — M30 concluído
-> **Próxima ação:** M32 (P3) — terminal integrado.
+> **Última atualização:** 2026-12-02 22:51
+> **Fase atual:** P3 em andamento — M32 concluído
+> **Próxima ação:** M33 (P3) — sistema de plugins.
 
 ---
 
@@ -55,7 +55,7 @@
 - [x] **M29** — Integração com `clangd` (LSP): diagnósticos, completion e ir para definição
 - [x] **M30** — Debug via DAP (`gdb`/`lldb`)
 - [x] **M31** — Modelo de projeto/workspace com configurações de build salvas
-- [ ] **M32** — Terminal integrado
+- [x] **M32** — Terminal integrado
 - [ ] **M33** — Sistema de plugins
 - [ ] **M34** — Avaliar limites do editor do egui com arquivos grandes
 - [ ] **M35** — Validar caminhos ao abrir e salvar arquivos
@@ -341,6 +341,19 @@
 - Decisão anterior de manter o projeto apenas local foi revista a pedido do autor.
 - Documentação atualizada para refletir o remote e a sincronização.
 
+### 2026-12-02 22:51 — M32 concluído
+
+- Zoom migrado para teclado: `Ctrl++` aumenta e `Ctrl+-` diminui a fonte (9–32), persistindo a preferência; os botões `−`/`+` continuam no menu.
+- Novo módulo `terminal` com PTY nativo via `libc::openpty`; o `$SHELL` roda em sessão própria com `TIOCSCTTY`, `TERM=xterm-256color` e redimensionamento por `TIOCSWINSZ`.
+- Parser ANSI mínimo: CR/LF, tabulação, backspace, movimento/limpeza de cursor, scrollback limitado e descarte de cores.
+- Aba `Terminal` no painel inferior, com `Novo`, `Limpar`, `Encerrar`, `Reabrir`, shell/pasta e estado; foco explícito e cursor visual.
+- Entrada interativa completa: texto/colar, `Enter`, `Backspace`, `Tab`, `Shift+Tab`, setas, `Home`/`End`, `Delete`, `PageUp`/`PageDown`, `F1`–`F12` e `Ctrl+letra` (incluindo `Ctrl+C`/`Ctrl+D`/`Ctrl+L`).
+- Execução de programas no terminal: `Ctrl+F5` usa o último programa ou abre o diálogo; menu `Executar` permite escolher programa/argumentos ou rodar o comando atual. O comando faz `cd` para a pasta do programa e informa o código de saída.
+- Atalhos globais ficam desativados com o terminal focado, exceto o zoom; ao trocar de pasta ou fechar a IDE o terminal é encerrado com `SIGHUP`.
+- Novos testes: 5 do parser ANSI, 1 de `display_text`, 1 de mapeamento de teclas e 1 de integração real com PTY (ignorado por padrão).
+- Verificação: `cargo fmt --check` OK, `cargo clippy --workspace --all-targets -- -D warnings` OK, `cargo test --workspace` com 48 testes (44 passando + 4 ignorados); os 4 ignorados também passaram (`gdb`, 2× `clangd` e PTY).
+- Binário debug recompilado e aberto por 6 s sem panic (fechado pelo timeout).
+
 ---
 
 ## Decisões
@@ -355,14 +368,18 @@
 - Depuração usa DAP externo via `gdb --interpreter=dap`, com fallback para `lldb-dap`/`lldb-vscode`; nenhum depurador é embutido.
 - Breakpoints são mantidos em memória por caminho/linha e reenviados ao adaptador; não são persistidos entre execuções da IDE.
 - Variáveis compostas são carregadas sob demanda (ao expandir o nó), evitando consultas em cascata em estruturas grandes.
+- Terminal integrado usa PTY nativo (`libc::openpty` + `setsid`/`TIOCSCTTY`) e um parser ANSI mínimo próprio, sem adicionar dependências.
+- A execução de programas (`Ctrl+F5`) acontece no terminal integrado; o painel `Saída` continua reservado para comandos não interativos e mensagens da IDE.
+- Zoom passou a ser por teclado (`Ctrl++`/`Ctrl+-`), mantendo os botões no menu de preferências.
+- Atalhos globais são ignorados quando o terminal está focado, exceto o zoom; o objetivo é não interferir no shell.
 
 ---
 
 ## Próximos passos (P3)
 
-1. M32 — terminal integrado.
-2. M33 — sistema de plugins.
-3. M34 — avaliar limites do editor do egui com arquivos grandes.
+1. M33 — sistema de plugins.
+2. M34 — avaliar limites do editor do egui com arquivos grandes.
+3. M35 — validar caminhos ao abrir e salvar arquivos.
 
 ---
 
